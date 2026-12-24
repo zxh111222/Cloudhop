@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>云跃 · 控制练习</title>
+<style>
+*{box-sizing:border-box}
+:root{font:16px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#162e4c;background:#f4f9ff;font-synthesis:none}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 48% 0%,#deefff,transparent 70%),linear-gradient(150deg,#edf5ff,#fafcff 70%)}
+main{width:min(92%,680px);margin:34px 0}
+header,footer,.caption,.controls,ol{display:flex;align-items:center;justify-content:space-between}
+header{margin:0 2px 18px}
+.logo{display:inline-flex;align-items:center;gap:9px;font-size:16px;font-weight:600}
+.local{font-size:13px;color:#4d6986;font-weight:450}
+section{padding:30px 40px 24px;background:#ffffffed;border:1px solid #fff;box-shadow:0 20px 64px #456ea015,0 1px 3px #3a62831a; border-radius:28px}
+.caption{font-size:14px;color:#526b89}
+.caption b{font-feature-settings:"tnum";font-weight:500}
+ol{gap:6px;list-style:none;margin:0;padding:0}
+li{height:5px;border-radius:6px;background:#dae6f3;width:29px}
+li.current{background:#6cb8ff}
+li.ok{background:#0074d9}
+h1{font-size:30px;line-height:1.3;letter-spacing:-.03em;margin:33px 0 30px;text-align:center;font-weight:620}
+h1 strong{color:#0070d5;font-weight:625}
+button{appearance:none;color:inherit;font:inherit;cursor:pointer}
+button:focus-visible{outline:3px solid #147be9;outline-offset:3px}
+.controls{gap:7px;padding:8px;background:#eef5fc;border-radius:20px}
+.controls button{flex:1;min-width:0;height:66px;border:1px solid #d7e3f1;border-radius:13px;background:white;color:#123459;box-shadow:0 2px 4px #2f638213;font-size:20px;font-weight:540}
+.controls button:hover{border-color:#88baf4;background:#f6fbff}
+.controls button:active{background:#d9ebff;box-shadow:none}
+.controls.finished{height:82px;justify-content:center;font-weight:580;background:#e8f7ff;color:#0266bb;font-size:19px}
+#feedback{text-align:center;font-size:14px;margin:15px 0 28px;color:#526b89;min-height:23px}
+#feedback.warn{color:#ac4b0e}
+footer{gap:20px;padding-top:18px;border-top:1px solid #e6edf4;font-size:14px;font-variant-numeric:tabular-nums}
+#reset{padding:5px 0;color:#0365bf;border:0;background:transparent;white-space:nowrap}
+#reset:hover{text-decoration:underline}
+aside{font-size:14px;color:#4e6784;padding:20px 9px 0}
+aside p{margin:0 0 8px}
+aside p:last-child{font-size:13px;margin-bottom:0}
+q{color:#223f5c;quotes:'「' '」'}
+@media(max-width:535px){
+section{padding:22px 14px 16px;border-radius:21px}
+main{margin:20px 0}
+h1{font-size:24px;margin:25px 0}
+.controls{gap:5px;padding:6px}
+.controls button{font-size:18px;height:56px}
+.controls.finished{height:68px;font-size:17px}
+footer{gap:8px;font-size:13px}
+#feedback{font-size:13px;margin:14px 2px 20px}
+.local{font-size:12px}
+}
+@media(max-height:600px){main{margin:12px 0}header{margin-bottom:8px}section{padding-top:15px;padding-bottom:10px}h1{margin:14px 0}#feedback{margin:7px 0 14px}footer{padding-top:9px}aside{padding-top:10px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<span class="logo">
+<svg role="img" aria-label="云跃" width="30" height="30" viewBox="0 0 32 32"><defs><linearGradient id="g" x1=".2" y1=".9" x2=".8" y2="0"><stop stop-color="#0064da"/><stop offset="1" stop-color="#29cfff"/></linearGradient></defs><path d="M2 28C11 8 17 17 29 3C26 20 15 15 2 28Z" fill="url(#g)"/><path d="M8 26C15 18 22 22 27 14C24 23 17 20 8 26Z" fill="#1685fa"/></svg>
+云跃 · 控制练习
+</span>
+<span class="local">本地页面 · 无需登录</span>
+</header>
+<section aria-label="练习区">
+<div class="caption"><b id="round"></b><ol aria-hidden="true"><li></li><li></li><li></li></ol></div>
+<h1 aria-live="polite"></h1>
+<div class="controls" role="group" aria-label="候选按钮"></div>
+<p id="feedback" role="status"></p>
+<footer><span id="result"></span><button type="button" id="reset">重新开始</button></footer>
+</section>
+<aside>
+<p>可以对云跃说 <q>只操作练习区。每轮看清当前目标，点击同名按钮，直到显示练习完成就停。</q></p>
+<p>选择「接管」，关闭「仅快捷指令」。此页面不会上传或保存数据。使用云模型时，云跃会按你的共享设置发送画面。双按 Esc 可停止。</p>
+</aside>
+</main>
+<script>
+"use strict";
+const rounds=[
+  {choices:["云朵","云雀","云杉"],answer:1},
+  {choices:["飞鸟","飞船","飞鱼"],answer:2},
+  {choices:["雪兔","雪松","雪山"],answer:0}
+];
+const one=q=>document.querySelector(q);
+const area=one(".controls"),heading=one("h1"),summary=one("#result"),feedback=one("#feedback");
+const dots=[...document.querySelectorAll("li")];
+let step=0,misses=0;
+function show(text,warning=false) {
+  feedback.textContent=text;
+  feedback.className=warning?"warn":"";
+  summary.textContent="命中 "+step+" / "+rounds.length+"　·　误点 "+misses+" 次";
+}
+function draw() {
+  const complete=step===rounds.length;
+  area.classList.toggle("finished",complete);
+  area.replaceChildren();
+  one("#round").textContent=complete?"三轮结束":"第 "+(step+1)+" 轮，共 3 轮";
+  dots.forEach((d,i)=>d.className=i<step?"ok":i===step?"current":"");
+  if(complete) {
+    heading.textContent="练习完成";
+    area.textContent=misses===0?"三次都点对了":"已完成三轮，可以查看误点次数";
+    return;
+  }
+  const current=rounds[step];
+  const goal=document.createElement("strong");
+  goal.textContent=current.choices[current.answer];
+  heading.replaceChildren("请点击「",goal,"」");
+  current.choices.forEach((name,i)=>{
+    const b=document.createElement("button");
+    b.type="button"; b.textContent=name;
+    b.addEventListener("click",e=>{
+      if(!b.isConnected || rounds[step]!==current)return;
+      const r=b.getBoundingClientRect();
+      const distance=Math.round(Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2));
+      const note=e.detail>0?"，距按钮中心 "+distance+" 像素":"";
+      if(i!==current.answer) {
+        misses++;
+        show("刚才点了「"+name+"」，请再看一次目标。",true);
+        return;
+      }
+      step++;draw();show("已点中「"+name+"」"+note);
+    });
+    area.append(b);
+  });
+}
+area.addEventListener("click",e=>{
+  if(e.target===area && step<rounds.length) {
+    misses++;
+    show("点在按钮之间，请重试。",true);
+  }
+});
+function start() {
+  step=misses=0;draw();show("每轮只点一个与目标同名的按钮。");
+}
+one("#reset").addEventListener("click",start);
+start();
+</script>
+</body>
+</html>
