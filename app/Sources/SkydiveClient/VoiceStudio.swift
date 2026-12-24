@@ -424,7 +424,8 @@ public final class StudioSpeech: SpeechEngine, @unchecked Sendable {
     private let rate: Double
     private let service: VoiceStudio
     private let sink: PCMSink
-    private let lock = NSLock()
+    // Serialise each play with stop, even when the sink interrupts us inline.
+    private let lock = NSRecursiveLock()
     private var queue: [String] = []
     private var worker: Task<Void, Never>?
     private var generation = 0
@@ -475,29 +476,37 @@ public final class StudioSpeech: SpeechEngine, @unchecked Sendable {
             do {
                 try await service.render(text, choice: choice, rate: rate) { data in
                     try await MainActor.run {
-                        guard !Task.isCancelled, self.lock.withLock({ v == self.generation }) else { throw CancellationError() }
-                        self.sink.play(data)
+                        try self.lock.withLock {
+                            guard !Task.isCancelled, v == self.generation else { throw CancellationError() }
+                            self.sink.play(data)
+                        }
                     }
                 }
             } catch {
                 let note = StudioError.note(error)
                 await MainActor.run {
-                    guard self.lock.withLock({ self.generation == v }) else { return }
-                    self.stop()
+                    guard self.interrupt(ifCurrent: v) else { return }
                     self.onError?(note)
                 }
                 return
             }
         }
     }
-    public func stop() {
-        let old = lock.withLock {
+    public func stop() { _ = interrupt(ifCurrent: nil) }
+
+    // An old request can fail after a new line has already started.
+    private func interrupt(ifCurrent version: Int?) -> Bool {
+        var old: Task<Void, Never>?
+        let stopped = lock.withLock {
+            if let version, version != generation { return false }
             generation += 1
             queue.removeAll()
-            defer { worker = nil }
-            return worker
+            old = worker
+            worker = nil
+            sink.flush()
+            return true
         }
         old?.cancel()
-        sink.flush()
+        return stopped
     }
 }

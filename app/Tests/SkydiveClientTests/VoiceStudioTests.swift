@@ -251,12 +251,26 @@ private final class StudioFixture: URLProtocol, @unchecked Sendable {
         speaker.speak("one")
         speaker.speak("two")
         speaker.stop()
-        try await Task.sleep(for: .milliseconds(40))
         #expect(sink.chunks.isEmpty && sink.flushes == 1)
         speaker.speak("three")
-        for _ in 0..<100 where sink.chunks.count < 3 { try await Task.sleep(for: .milliseconds(10)) }
+        _ = try await sink.played.receive(3)
         #expect(sink.chunks.map(\.count) == [4800,4800,800])
         speaker.stop()
+    }
+
+    @MainActor @Test func interruptStudioOnFirstChunkAndResumeWithFreshAudio() async throws {
+        let sink = FakeSink()
+        let speaker = StudioSpeech(choice: StudioChoice(), rate: 0.5, service: stub(), sink: sink)
+        defer { speaker.stop() }
+        sink.onPlay = { [weak speaker] in speaker?.stop() }
+        speaker.speak("interrupt this")
+        _ = try await sink.played.next()
+        #expect(sink.flushes == 1 && !speaker.isSpeaking)
+        sink.onPlay = nil
+        speaker.speak("fresh")
+        _ = try await sink.played.receive(3)
+        #expect(sink.chunks.map(\.count) == [4800, 4800, 4800, 800])
+        #expect(sink.flushes == 1)
     }
 
     @MainActor @Test func spokenModeBindsToMessageOriginAndAvoidsDoubleReading() {

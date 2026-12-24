@@ -32,28 +32,16 @@ import Testing
         guard !lines.isEmpty else { return }
         let before = done.value.count
         let commands = lines.enumerated().map { WireCommand(cmdID: "c\(before + $0.offset)", line: $0.element, mode: mode) }
-        let (acks, continuation) = AsyncStream<String>.makeStream()
+        let acks = TestReceipts<String>()
         let previous = s.events.commandDone
         s.events.commandDone = { cmd, out in
             done.value.append((cmd.line, out))
-            continuation.yield(cmd.cmd_id)
+            acks.record(cmd.cmd_id)
         }
-        let timeout = Task {
-            try await Task.sleep(for: .seconds(30))
-            continuation.finish()
-        }
-        defer {
-            timeout.cancel()
-            continuation.finish()
-            s.events.commandDone = previous
-        }
+        defer { s.events.commandDone = previous }
         s.queue += commands
         s.pump()
-        var received = [String]()
-        for await id in acks {
-            received.append(id)
-            if received.count == commands.count { break }
-        }
+        let received = try await acks.receive(commands.count)
         try #require(received == commands.map(\.cmd_id), "Missing or out-of-order draw acknowledgement")
         try #require(done.value.count == before + lines.count)
     }

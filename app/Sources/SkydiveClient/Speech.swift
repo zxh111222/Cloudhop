@@ -146,7 +146,9 @@ public final class OpenAISpeech: SpeechEngine {
     /// Plain-words errors (never the key), for the client log.
     public var onError: ((String) -> Void)?
 
-    private let lock = NSLock()
+    // A callback may stop playback synchronously. Order every scheduling
+    // decision with flush(), including chunks from the same response packet.
+    private let lock = NSRecursiveLock()
     private var queue: [String] = []
     private var worker: Task<Void, Never>?
     private var generation = 0
@@ -189,14 +191,17 @@ public final class OpenAISpeech: SpeechEngine {
     }
 
     public func stop() {
-        lock.lock()
-        generation += 1
-        queue.removeAll()
-        worker?.cancel()
-        worker = nil
-        lock.unlock()
-        sink.flush()
-        fallback?.stop()
+        let old = lock.withLock {
+            generation += 1
+            queue.removeAll()
+            let previous = worker
+            worker = nil
+            sink.flush()
+            fallback?.stop()
+            return previous
+        }
+        // Cancellation can synchronously call a transport's onTermination.
+        old?.cancel()
     }
 
     func next(_ gen: Int) -> String? {
@@ -209,35 +214,53 @@ public final class OpenAISpeech: SpeechEngine {
         return queue.removeFirst()
     }
 
-    func current(_ gen: Int) -> Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return gen == generation && !Task.isCancelled
+    private func current(_ gen: Int) -> Bool {
+        lock.withLock { gen == generation && !Task.isCancelled }
+    }
+
+    /// A separate check followed by play() could schedule stale audio after
+    /// stop() had already flushed the player. Never hold this across an await.
+    @discardableResult
+    private func output(_ gen: Int, _ schedule: () -> Void) -> Bool {
+        lock.withLock {
+            guard generation == gen, !Task.isCancelled else { return false }
+            schedule()
+            return true
+        }
     }
 
     /// One line at a time; each line's audio is scheduled while it streams,
     /// so the player starts on the first chunk and lines stay in order.
     func drain(_ gen: Int) async {
         while let text = next(gen) {
-            var pending = Data()
-            var played = false
-            do {
-                for try await bytes in fetch(request(for: text)) {
-                    guard current(gen) else { return }
-                    pending.append(bytes)
-                    while pending.count >= Self.chunkBytes {
-                        sink.play(pending.prefix(Self.chunkBytes))
-                        pending.removeFirst(Self.chunkBytes)
-                        played = true
-                    }
+            await streamLine(text, gen)
+        }
+    }
+
+    /// Consume one reply without buffering the complete response.
+    func streamLine(_ text: String, _ gen: Int) async {
+        guard current(gen) else { return }
+        var pending = Data()
+        var played = false
+        do {
+            for try await bytes in fetch(request(for: text)) {
+                guard current(gen) else { return }
+                pending.append(bytes)
+                while pending.count >= Self.chunkBytes {
+                    guard output(gen, { sink.play(pending.prefix(Self.chunkBytes)) }) else { return }
+                    pending.removeFirst(Self.chunkBytes)
+                    played = true
                 }
-                guard current(gen) else { return }
-                let even = pending.count - pending.count % 2
-                if even > 0 { sink.play(pending.prefix(even)); played = true }
-            } catch {
-                guard current(gen) else { return }
-                onError?("cloud voice failed: \(Self.describe(error)); using the on-device voice")
-                if !played { fallback?.speak(text) }
+            }
+            let even = pending.count - pending.count % 2
+            if even > 0 { output(gen) { sink.play(pending.prefix(even)) } }
+        } catch {
+            let needsFallback = !played && fallback != nil
+            let note = "cloud voice failed: \(Self.describe(error))"
+            await MainActor.run {
+                guard self.current(gen) else { return }
+                self.onError?(needsFallback ? note + ". Using the on-device voice" : note)
+                if needsFallback { self.output(gen) { self.fallback?.speak(text) } }
             }
         }
     }
