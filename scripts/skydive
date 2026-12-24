@@ -1,0 +1,18 @@
+#!/bin/sh
+# A local CLI without installing a package globally. Preserve the caller's CWD.
+set -eu
+# Use shell builtins so even a launch with no /usr/bin can find the bundle.
+case $0 in
+    */*) script_dir=${0%/*} ;;
+    *) script_dir=. ;;
+esac
+root=$(CDPATH='' cd -- "$script_dir/.." && pwd)
+bundled="$root/Cloudhop.app/Contents/Resources/brain/python/bin/python3"
+if [ -x "$bundled" ]; then
+    exec "$bundled" -IB -m skydive "$@"
+fi
+if [ -x "$root/.venv/bin/python" ]; then
+    exec "$root/.venv/bin/python" -IB -m skydive "$@"
+fi
+echo "未找到内置服务。请将 Cloudhop.app 放在项目根目录，或在根目录先运行 make brain-only。" >&2
+exit 1

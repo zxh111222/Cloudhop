@@ -1,0 +1,141 @@
+Cloudhop 0.4.1 build 9 / Freefall 88520b21c6afdb85ad616d3486ca6cf988a40eeb
+2026-12-24 (Asia/Shanghai) | Apple M6 | arm64 | macOS 27.2.1 | Swift 6.4.2 | Python 3.13.18
+scripts/bench_pixels.sh, scripts/bench_history.py, scripts/bench_wire.py, scripts/bench_skydive.py
+
+idle upstream=59.52 µs  cloudhop=16.32 µs  speedup=3.65x  p95=80.43/26.12 µs
+text upstream=59.41 µs  cloudhop=17.03 µs  speedup=3.49x  p95=60.55/18.15 µs
+full upstream=61.91 µs  cloudhop=17.71 µs  speedup=3.49x  p95=63.60/21.47 µs
+seed    0  median before=   51.33 µs  after=  18.75 µs  speedup=2.74x
+seed  100  median before=  117.48 µs  after=  21.94 µs  speedup=5.36x
+seed 1000  median before=  673.33 µs  after=  35.15 µs  speedup=19.16x
+seed 5000  median before= 3314.50 µs  after= 103.08 µs  speedup=32.15x
+seed    0 median 453.96 -> 398.35 µs (1.14x), p95 575.54 -> 465.21 µs
+seed  100 median 505.65 -> 396.42 µs (1.28x), p95 676.75 -> 433.58 µs
+seed 1000 median 1086.46 -> 415.94 µs (2.61x), p95 1250.50 -> 495.96 µs
+Text tokens (o200k_base), first turn, no images, no chat wrappers
+screen     1309 ->   602  saved 54.0%  rows 0 -> 0
+app-24     1872 ->   993  saved 47.0%  rows 24 -> 24
+app-150    3539 ->  1423  saved 59.8%  rows 150 -> 56
+guide       849 ->   473  saved 44.3%  rows 0 -> 0
+EN Freefall  local 8/8  1.983 µs/match
+EN Cloudhop  local 8/8  0.106 µs/match
+ZH Freefall  local 0/8  1.444 µs/match
+ZH Cloudhop  local 8/8  0.112 µs/match
+
+Blender 5.2.5 LTS | foreground factory cube | local commands | synthetic blank frames
+Format after each command is frame, mode, base faces, evaluated faces (not available in Edit Mode), view
+verified area VIEW_3D
+confirmed 前进三帧 4 OBJECT 6 6 other posted ms 164 observed ms 199
+confirmed 上一帧 3 OBJECT 6 6 other posted ms 53 observed ms 88
+confirmed 切换编辑模式 3 EDIT 6 0 other posted ms 58 observed ms 82
+confirmed 切换编辑模式 3 OBJECT 6 6 other posted ms 63 observed ms 87
+confirmed 添加二级细分 3 OBJECT 6 96 other posted ms 101 observed ms 113
+confirmed 顶视图 3 OBJECT 6 96 top posted ms 57 observed ms 169
+PASS drive posted 9 viewport true
+restored true
+Window focus median of 9 paired samples, ms (individual reads / batch) 96.473 / 35.815
+Local test timeline, verified through FFmpeg after keys, 125 frames = 3 + 122. No real Jianying project.
+
+--- Previous measurements ---
+
+Cloudhop 0.4.0 / Freefall 29eb69b4c4c58cfafed943e89b47bdf88d31c2ad
+2026-12-23 | Apple M6 | arm64 | macOS 27.2.1 | Swift 6.4.2 | Python 3.13.18
+
+scripts/bench_wire.py
+seed    0 median 440.79 -> 393.27 µs (1.12x), p95 563.58 -> 444.79 µs
+seed  100 median 500.15 -> 395.44 µs (1.26x), p95 590.25 -> 489.67 µs
+seed 1000 median 1067.73 -> 410.56 µs (2.60x), p95 1201.75 -> 452.71 µs
+
+scripts/bench_pixels.sh
+idle upstream=57.85 µs  cloudhop=16.04 µs  speedup=3.61x  p95=77.63/25.95 µs
+text upstream=58.88 µs  cloudhop=16.83 µs  speedup=3.50x  p95=60.89/17.15 µs
+full upstream=58.57 µs  cloudhop=16.24 µs  speedup=3.61x  p95=61.25/16.73 µs
+
+scripts/bench_history.py
+seed    0  median before=   54.65 µs  after=  18.83 µs  speedup=2.90x
+seed  100  median before=  112.56 µs  after=  21.48 µs  speedup=5.24x
+seed 1000  median before=  648.17 µs  after=  32.98 µs  speedup=19.65x
+seed 5000  median before= 3189.00 µs  after=  96.06 µs  speedup=33.20x
+
+scripts/bench_skydive.py
+Text tokens (o200k_base), first turn, no images, no chat wrappers
+screen     1309 ->   602  saved 54.0%  rows 0 -> 0
+app-24     1872 ->   993  saved 47.0%  rows 24 -> 24
+app-150    3539 ->  1423  saved 59.8%  rows 150 -> 56
+guide       849 ->   473  saved 44.3%  rows 0 -> 0
+EN Freefall  local 8/8  1.928 µs/match
+EN Cloudhop  local 8/8  0.105 µs/match
+ZH Freefall  local 0/8  1.390 µs/match
+ZH Cloudhop  local 8/8  0.115 µs/match
+
+scripts/test_pixels.sh
+native: SkyPixels passed 256 randomized samples, bounds and invalid-argument checks.
+portable: SkyPixels passed 256 randomized samples, bounds and invalid-argument checks.
+
+Python / pytest
+7261 passed, 43 skipped in 530.68s (0:08:50)
+Follow-up / local shortcuts, dictation, packaging and protocol (overlaps the above)
+248 passed in 2.12s
+
+Swift / app/scripts/test.sh
+746 passed, 6 skipped
+✔ Test run with 315 tests in 39 suites passed after 2.678 seconds.
+➜ Test whereDoISearchPointsAtTheSearchField() skipped.
+➜ Test anOpenPopoverIsTargetedFirst() skipped.
+➜ Test demoThenRealProviderThroughTheKeychain() skipped.
+➜ Test aStoppedAppNeverStallsCapture() skipped.
+➜ Test roundTripOnATestService() skipped.
+➜ Test anOpenMenuIsTargetedFirst() skipped.
+✔ Test run with 317 tests in 36 suites passed after 8.213 seconds.
+✔ Test run with 120 tests in 6 suites passed after 2.000 seconds.
+
+Rust / cargo test --release
+382 passed, macOS release. Strict Clippy checks: host, Windows MSVC, Linux GNU.
+
+VoiceStudio 0.6.2 local API with a fresh DB, synthetic inputs only
+Reference upload
+Profile round-trip and engine validation OK.
+Qwen3-TTS Base with generated tone as reference, first use
+PCM test: 72 chunks, 345600 bytes. First chunk after 9.326146999999764 s, peak 14032.
+MLX Audio / Qwen3-TTS Base with same test profile, followed by Sherpa ONNX / MeloTTS
+Local dictation endpoint: faster-whisper
+Catalog models=23, active=sherpa-onnx. Profiles=1.
+PCM test: 47 chunks, 222720 bytes. First chunk after 1.1238367083351477 s, peak 10534.
+Local dictation endpoint: faster-whisper
+Catalog models=23, active=sherpa-onnx. Profiles=1.
+PCM test: 20 chunks, 93410 bytes. First chunk after 2.358000499996706 s, peak 25975.
+Loaded from the separate local MLX folder and resolved model identity
+Local dictation endpoint: faster-whisper
+Catalog models=23, active=mlx-audio. Profiles=1.
+Displayed MLX model: Qwen3-TTS-12Hz-0.6B-Base-8bit
+PCM test: 40 chunks, 192000 bytes. First chunk after 8.001234458330146 s, peak 19894.
+Local dictation, simulated client, dry run
+Review received; no tasks started, pointer cleared. 团子,下一页
+scroll 64 48 0 120 {'route': 'instant', 'turns': 0, 'input_tokens': 0, 'output_tokens': 0}
+
+Mac system voice to faster-whisper small (examples, no desktop action or microphone)
+你好，今天的天空真蓝。 -> 你好,今天的天空真蓝 shortcut=False stop=False
+向下滚动。 -> 向下滚动。 shortcut=True stop=False
+请翻到下一页。 -> 請翻到下一頁。 shortcut=True stop=False
+团子，下一页。 -> 团子,下一页 shortcut=True stop=False
+下一页。 -> 下一译 shortcut=False stop=False
+云跃，向上滚动。 -> 云月向上滚动 shortcut=False stop=False
+停止。 -> 停止 shortcut=False stop=True
+打开备忘录。 -> 打開備忘錄。 shortcut=True stop=False
+下一个标签页。 -> 下一个标签意。 shortcut=False stop=False
+
+MeloTTS to faster-whisper small (examples, no desktop action or microphone)
+VoiceStudio ASR faster-whisper
+你好，今天的天空真蓝。 -> 你好 明天的天空正来 TTS 2.021s ASR 2.414s shortcut=False
+向下滚动。 -> 剩下的多 TTS 0.530s ASR 0.724s shortcut=False
+请翻到下一页。 -> 你翻刀下一眼 TTS 0.686s ASR 0.761s shortcut=False
+团子，下一页。 -> 阿姨 TTS 0.678s ASR 0.692s shortcut=False
+下一页。 -> 阿姨 TTS 0.400s ASR 0.680s shortcut=False
+云跃，向上滚动。 -> 先上滾動 TTS 0.839s ASR 0.748s shortcut=False
+
+Packaging
+Verified pinned CPython 3.13.18 and 53 hash-locked dependencies.
+Local ad-hoc signed and hardened runtime. Gatekeeper did not accept this unnotarized build.
+Mounted Cloudhop.dmg: scripts/check_dmg.sh PASS
+Installed with docs/install.sh in a temporary folder: identical to source bundle.
+Root bundle, no external Python: brain_bundled=true, disclosure_gate_held=true, demo=done, planned_steps=5

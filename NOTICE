@@ -1,0 +1,17 @@
+Cloudhop 0.4.1
+Copyright (c) 2026 Skydive contributors
+Based on Freefall, copyright (c) 2026 Freefall contributors
+https://github.com/walidboulanouar/freefall/tree/9c4912dd4ae3ff9a6736c58af90fafb826fee931
+
+Cloudhop (formerly Skydive) is an independent fork under the MIT License. It retains the original
+protocol and client architecture. Changes include the application identity,
+SwiftUI design, C/NEON frame comparison, Chinese shortcuts, compact planner
+messages, token accounting, assistant naming, adjustable transparency, dictation
+review, optional VoiceStudio HTTP integration, on-device voice endpointing,
+named-button hit testing, precise pointer placement, per-window editor shortcuts,
+optional in-task questions, local packaging and service recovery. Checked against
+https://github.com/walidboulanouar/freefall/tree/88520b21c6afdb85ad616d3486ca6cf988a40eeb
+See LICENSE for the full terms.
+The model benchmark data and compatibility vectors were inherited from Freefall.
+The bundled Python runtime and third-party modules retain their own licenses
+under Contents/Resources/brain. Downloadable speech models are not bundled.

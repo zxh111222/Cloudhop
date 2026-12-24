@@ -1,0 +1,199 @@
+"""A paired Mac, simulated frames and a recording client. Never posts keys."""
+
+import asyncio
+import pytest
+from brain_host import as_brain_host
+from test_instant import NoNetwork, ack
+from test_server import client, send, until
+
+from skydive import instant
+from skydive.server import project
+from skydive.commands import parse_line
+
+BL = "blender." + "a" * 32
+JY = "jianying." + "b" * 32
+
+
+@pytest.mark.parametrize(
+    "target,words,commands",
+    [
+        (BL, "Blender 切换到顶视图", ["press numpad7"]),
+        (BL, "前视图", ["press numpad1"]),
+        (BL, "左视图", ["press control+numpad3"]),
+        (BL, "聚焦选中物体", ["press numpaddecimal"]),
+        (BL, "给选中物体添加二级细分", ["press control+2"]),
+        (BL, "切换编辑模式", ["press tab"]),
+        (JY, "在剪映专业版里分割选中片段。", ["press cmd+b"]),
+        (JY, "剪映，切一刀", ["press cmd+b"]),
+        (JY, "时间线后退两帧", ["press left"] * 2),
+        (JY, "请帮我前进 12 帧", ["press right"] * 12),
+        (JY, "下一幀", ["press right"]),
+        (BL, "后退十一帧", ["press left"] * 11),
+    ],
+)
+def test_exact_editor_action(target, words, commands):
+    hit = project.match(words, target)
+    assert hit and hit.project_id == target and instant.plan(hit, 1280, 640) == commands
+    assert all(parse_line(line, width=1280, height=640).verb == "press" for line in commands)
+
+
+@pytest.mark.parametrize(
+    "target,words",
+    [
+        (BL, "分割片段"),
+        (BL, "在剪映里下一帧"),
+        (JY, "切换到顶视图"),
+        (JY, "Blender 下一帧"),
+        (JY, "不要分割片段"),
+        (JY, "如何切一刀？"),
+        (JY, "切一刀？"),
+        (JY, "下一帧然后分割片段"),
+        (BL, "前视图\n删除"),
+        (JY, "前进零帧"),
+        (BL, "后退13帧"),
+        (BL, "切换编辑模式吗"),
+        ("other." + "a" * 32, "下一帧"),
+        ("blender.a", "下一帧"),
+        (JY + "/title", "下一帧"),
+        (None, "下一帧"),
+    ],
+)
+def test_never_guess_an_editor_or_part_of_an_instruction(target, words):
+    assert project.match(words, target) is None
+
+
+@pytest.mark.parametrize(
+    "target,phrase,key,n",
+    [
+        (JY, "分割片段", "cmd+b", 1),
+        (JY, "前进三帧", "right", 3),
+        (BL, "后退十二帧", "left", 12),
+        (BL, "聚焦选中物体", "numpaddecimal", 1),
+        (BL, "切到左视图", "control+numpad3", 1),
+        (BL, "给选中物体添加二级细分", "control+2", 1),
+    ],
+)
+def test_editor_input_stays_on_the_normal_gate_with_no_planner(monkeypatch, target, phrase, key, n):
+    as_brain_host(monkeypatch, "macos")
+    network = NoNetwork(monkeypatch)
+
+    async def run():
+        async with client(
+            "drive", platform="macos", drive_consent=True, capabilities=["project.keys", "instant.only"]
+        ) as (ws, s):
+            assert s.supports_project
+            s.cfg.provider = "openrouter:test/local"
+            await send(ws, "input.text.append", text=phrase, instant_only=True, project_id=target)
+            for _ in range(n):
+                cmd = (await until(ws, "computer.commands"))["cmds"][0]
+                assert cmd["line"] == "press " + key and cmd["project_id"] == target and cmd["mode"] == "drive"
+                await ack(ws, cmd)
+            await until(ws, "task.updated", state="done")
+            assert len(s.acted) == n
+
+    asyncio.run(run())
+    assert not network.calls
+
+
+def test_window_change_after_ack_stops_immediately(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+
+    async def run():
+        async with client("background", platform="macos", capabilities=["project.keys"]) as (ws, s):
+            s.cfg.provider = "openrouter:test/local"
+            await send(ws, "input.text.append", text="前进五帧", project_id=JY)
+            first = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, first)
+            second = (await until(ws, "computer.commands"))["cmds"][0]
+            await ack(ws, second, False, "project_changed")
+            assert "已发送 1 步" in (await until(ws, "error", code="instant"))["message"]
+            await until(ws, "task.updated", state="stopped")
+            assert len(s.acted) == 1
+
+    asyncio.run(run())
+
+
+def test_spoken_and_reviewed_commands_keep_the_snapshot(monkeypatch):
+    from test_chat_only import PCM
+    from test_instant import HEADER
+
+    as_brain_host(monkeypatch, "macos")
+    net = NoNetwork(monkeypatch)
+
+    async def run():
+        async with client(
+            "background", platform="macos", capabilities=["voice.turns", "project.keys", "instant.only"]
+        ) as (ws, s):
+            s.cfg.provider = "openrouter:test/local"
+            s.cfg.stt = "fake:切换编辑模式"
+            await ws.send(HEADER.pack(2, 0, 1) + PCM)
+            await send(ws, "input.audio.end", project_id=BL)
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["project_id"] == BL and c["line"] == "press tab"
+            await ack(ws, c)
+            await until(ws, "task.updated", state="done")
+        async with client(
+            "background", platform="macos", capabilities=["voice.review", "project.keys", "instant.only"]
+        ) as (ws, s):
+            s.cfg.provider = "openrouter:test/local"
+            s.cfg.stt = "fake:分割片段"
+            await ws.send(HEADER.pack(2, 0, 1) + PCM)
+            await send(ws, "input.audio.end", project_id=JY)
+            review = await until(ws, "live.transcript", review=True)
+            assert review["text"] == "分割片段" and not s.acted
+            await send(
+                ws, "input.text.append", text="分割片段", spoken=True, reviewed=True, instant_only=True, project_id=JY
+            )
+            c = (await until(ws, "computer.commands"))["cmds"][0]
+            assert c["project_id"] == JY and c["line"] == "press cmd+b"
+            await ack(ws, c)
+            await until(ws, "task.updated", state="done")
+
+    asyncio.run(run())
+    assert not net.calls
+
+
+def test_unavailable_or_different_editor_never_receives_the_shortcut(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+    net = NoNetwork(monkeypatch)
+
+    async def run():
+        async with client("background", platform="macos", capabilities=["project.keys"]) as (ws, s):
+            s.cfg.provider = "openrouter:test/local"
+            for extra in [{}, {"project_id": BL}]:
+                await send(ws, "input.text.append", text="剪映分割片段", **extra)
+                assert "未定位到指定的项目" in (await until(ws, "error", code="instant"))["message"]
+            assert not s.acted and not s.current
+
+    asyncio.run(run())
+    assert not net.calls
+
+
+def test_never_accept_project_ids_from_an_unpaired_client(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+
+    async def run():
+        async with client("dry-run", platform="macos", owner_token=None, capabilities=["project.keys"]) as (ws, s):
+            assert not s.supports_project
+            with pytest.raises(ValueError, match="invalid project target"):
+                s.project_input({"project_id": BL})
+            assert not s.acted
+
+    asyncio.run(run())
+
+
+def test_interjections_history_and_invalid_references_are_not_project_commands(monkeypatch):
+    as_brain_host(monkeypatch, "macos")
+
+    async def run():
+        async with client("background", platform="macos", capabilities=["project.keys"]) as (ws, s):
+            for forbidden in (
+                {"replay": True},
+                {"answer_only": True},
+                {"routine_only": True},
+                {"project_id": "../wrong"},
+            ):
+                with pytest.raises(ValueError, match="invalid project target"):
+                    s.project_input({"project_id": JY, **forbidden})
+
+    asyncio.run(run())
