@@ -203,10 +203,41 @@ public enum PointerTolerance: String, CaseIterable, Codable, Sendable {
 /// Stale-target check (PROTOCOL.md "Ordering and freshness"): drop a command
 /// whose frame is older than `staleMs` when the screen changed since.
 public struct FrameHistory: Sendable {
+    /// An in-process, 160-byte change map. It contains no colours, text or image data.
+    /// The wire still carries the conservative outer rectangle for older clients.
+    public struct LocalChanges: Equatable, Sendable {
+        let width: Int
+        let height: Int
+        let rows: [UInt32]
+
+        public init?(width: Int, height: Int, rows: [UInt32]?) {
+            guard width > 0, height > 0, width <= Int(UInt32.max), height <= Int(UInt32.max),
+                  let rows, rows.count == 40, rows.contains(where: { $0 != 0 }) else { return nil }
+            self.width = width
+            self.height = height
+            self.rows = rows
+        }
+
+        func intersects(x: Int, y: Int, radius: Int) -> Bool {
+            guard (0..<width).contains(x), (0..<height).contains(y), (0...max(width, height)).contains(radius)
+            else { return true }
+            // Match FrameGate's outward pixel rounding at fractional tile boundaries.
+            func range(_ value: Int, _ size: Int, _ cells: Int) -> ClosedRange<Int> {
+                let start = max(0, (value - radius - 1) * cells / size)
+                let end = min(cells - 1, (value + radius + 1) * cells / size)
+                return start...end
+            }
+            let columns = range(x, width, 32)
+            let bits = (UInt32.max << columns.lowerBound) & (UInt32.max >> (31 - columns.upperBound))
+            return range(y, height, rows.count).contains { rows[$0] & bits != 0 }
+        }
+    }
+
     public struct Entry: Equatable, Sendable {
         public var seq: UInt32
         public var ts: Double
         public var changedRect: [Int]?
+        var local: LocalChanges? = nil
     }
 
     public var staleMs: Double
@@ -218,8 +249,8 @@ public struct FrameHistory: Sendable {
         self.capacity = capacity
     }
 
-    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?) {
-        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect))
+    public mutating func record(seq: UInt32, ts: Double, changedRect: [Int]?, local: LocalChanges? = nil) {
+        entries.append(Entry(seq: seq, ts: ts, changedRect: changedRect, local: local))
         if entries.count > capacity { entries.removeFirst(entries.count - capacity) }
     }
 
@@ -239,7 +270,7 @@ public struct FrameHistory: Sendable {
             if r.isEmpty { continue }  // heartbeat: nothing changed since the previous frame
             guard r.count == 4 else { return true }
             let hit = p.x + radius >= r[0] && p.x - radius <= r[0] + r[2] && p.y + radius >= r[1] && p.y - radius <= r[1] + r[3]
-            if hit { return true }
+            if hit && (e.local?.intersects(x: p.x, y: p.y, radius: radius) ?? true) { return true }
         }
         return false
     }

@@ -25,6 +25,8 @@ public struct CapturedFrame: Sendable {
     /// When ScreenCaptureKit captured the pixels (session clock, at most `ts`);
     /// nil when unknown, e.g. the gray placeholder frame.
     public var captured: Double?
+    // Kept on the client only. Never included in FrameMeta or the image.
+    var localChanges: FrameHistory.LocalChanges? = nil
 
     public var mapping: Mapping { Mapping(shotW: width, shotH: height, display: display) }
     public var meta: FrameMeta {
@@ -562,6 +564,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// When the stream last called back (session clock).
     var lastCallback: Double = -1
     var snapshotPending = false
+    private var lastResponseRequest = -Double.infinity
+    private var lastChangeCaptured = -Double.infinity
+    private var snapshotFloor = -Double.infinity
     var watchdog: DispatchSourceTimer?
     /// The stream's current content filter, for `snapshot`.
     var snapshotFilter: SCContentFilter?
@@ -583,6 +588,22 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard !stopped, !snapshotPending, !regionPending else { return }
         let asked = clock.now()
         guard asked - lastCallback >= options.heartbeat, asked - lastSent >= options.heartbeat else { return }
+        takeSnapshot(asked: asked)
+    }
+
+    /// One opportunity to see the result of a delivered click sooner than
+    /// the next periodic frame. The stream wins if it already saw a change.
+    /// Never changes the heartbeat, redaction policy, filter or planner rate.
+    func responseTick(after posted: Double) {
+        let asked = clock.now()
+        guard options.maxFPS >= 4, !stopped, !snapshotPending, !regionPending,
+              asked >= posted, asked - posted < 0.28, lastChangeCaptured < posted,
+              asked - lastResponseRequest >= 0.35 else { return }
+        lastResponseRequest = asked
+        takeSnapshot(asked: asked)
+    }
+
+    private func takeSnapshot(asked: Double) {
         snapshotPending = true
         let generation = filterGeneration
         snapshot(configuration(for: display)) { [weak self] pb in
@@ -591,7 +612,9 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
                 self.snapshotPending = false
                 // A stream callback since speaks for the screen itself; a
                 // filter change since (display move) makes the picture stale.
-                guard let pb, !self.stopped, self.lastCallback < asked, self.filterGeneration == generation else { return }
+                guard let pb, !self.stopped, !self.regionPending, self.lastCallback < asked,
+                      self.filterGeneration == generation else { return }
+                self.snapshotFloor = asked
                 // The pixels were taken after `asked`: that is the earliest they can date from.
                 self.process(pb, status: nil, displayTime: nil, captured: asked)
             }
@@ -609,6 +632,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// One picture from the stream or a quiet-stream snapshot. `status` nil:
     /// a complete frame.
     func process(_ pb: CVPixelBuffer, status: SCFrameStatus?, displayTime: UInt64?, captured: Double?) {
+        // An old stream buffer must not replace the newer snapshot.
+        if let captured, captured < snapshotFloor { return }
         refreshRegionIfDue()
         // This frame's own geometry: masking and mapping never use another config's.
         guard let area = geometry(of: pb, displayTime: displayTime) else { return }
@@ -629,7 +654,11 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         let changed = gate.feed(grid, width: w, height: h)
         if changed != nil || clock.now() - lastSent >= options.heartbeat {
             // An empty rect marks a heartbeat: same picture, nothing to re-check.
-            emit(pb, width: w, height: h, changed: changed ?? [], area: area, captured: captured)
+            let previousSeq = seq
+            let local = FrameHistory.LocalChanges(width: w, height: h, rows: gate.changedTiles)
+            emit(pb, width: w, height: h, changed: changed ?? [], area: area, captured: captured, local: local)
+            // A held, failed or masked-out frame cannot become the comparison baseline.
+            if seq == previousSeq && changed != nil { gate.reset() }
         }
     }
 
@@ -638,7 +667,8 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         emit(pb, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb), changed: [], area: area, captured: captured)
     }
 
-    func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, captured: Double? = nil) {
+    func emit(_ pb: CVPixelBuffer, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, captured: Double? = nil,
+              local: FrameHistory.LocalChanges? = nil) {
         guard !stopped else { return }
         let jpeg: Data?
         var windows: Int?
@@ -663,7 +693,7 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
             jpeg = Self.jpeg(image, quality: options.jpegQuality, context: ci)
         }
         guard let jpeg, !stopped else { return }
-        send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured)
+        send(jpeg, width: width, height: height, changed: changed, area: area, windows: windows, captured: captured, local: local)
     }
 
     /// True while the bound process still runs under its pid. Once it exits
@@ -726,13 +756,15 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         return out
     }
 
-    func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, windows: Int?, captured: Double? = nil) {
+    func send(_ jpeg: Data, width: Int, height: Int, changed: [Int]?, area: DisplayGeometry, windows: Int?, captured: Double? = nil,
+              local: FrameHistory.LocalChanges? = nil) {
         seq &+= 1
         let ts = clock.now()
         lastSent = ts
+        if changed?.isEmpty != true, let captured { lastChangeCaptured = min(captured, ts) }
         framesSent += 1
         onFrame(CapturedFrame(jpeg: jpeg, seq: seq, ts: ts, width: width, height: height, display: area, changedRect: changed,
-                              cropped: area != fullDisplay, windows: windows, captured: captured))
+                              cropped: area != fullDisplay, windows: windows, captured: captured, localChanges: local))
     }
 
     static func jpeg(_ pb: CVPixelBuffer, quality: Double, context: CIContext) -> Data? {

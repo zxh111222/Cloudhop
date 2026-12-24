@@ -24,7 +24,7 @@ def main():
     from freefall.brain import prompt as baseline
     from freefall.elements import parse_table as original_table
     from skydive import instant
-    from skydive.brain import prompt
+    from skydive.brain import aim, prompt
     from skydive.brain.economy import compact_prompt, prompt_rows
     from skydive.elements import parse_table
     from skydive.identity import named_prompt
@@ -45,6 +45,7 @@ def main():
         ("app-24", False, 24, "打开项目 12 并显示详情"),
         ("app-150", False, 150, "找到导出为 PDF"),
         ("guide", True, 0, "告诉我如何添加书签"),
+        ("sequence", False, 0, "每轮看清当前目标，点击同名按钮，直到显示练习完成就停。"),
     ]:
         opts = dict(
             guide=guide,
@@ -66,8 +67,14 @@ def main():
             baseline.system_prompt(**opts),
             baseline.build_context(**common, elements=old.lines() or None, elements_truncated=old.truncated),
         )
+        # Keep the original four common-capability samples for comparison.
+        # The fifth includes both extra instructions of a paired Mac in Drive.
+        system = compact_prompt(**opts)
+        if case == "sequence":
+            assert aim.click_sequence(task)
+            system += "\n" + aim.INSTRUCTION + "\n" + aim.SEQUENCE_HINT
         b = (
-            named_prompt(compact_prompt(**opts), "云跃"),
+            named_prompt(system, "云跃"),
             prompt.build_context(**common, elements=rows, elements_truncated=cut),
         )
         before, after = [sum(len(enc.encode_ordinary(m)) for m in pair) for pair in (a, b)]

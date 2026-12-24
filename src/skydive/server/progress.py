@@ -14,7 +14,8 @@ _NEXT = (
 )
 _STALE = (
     "The target changed. The rejected line was not posted. Re-locate it in the new full frame. "
-    "Do not reuse stale coordinates or repeat earlier changes. For a straight drag use drag X1 Y1 X2 Y2 "
+    "Do not reuse stale coordinates or repeat earlier changes. Click a verified button directly, "
+    "without a preliminary move. For a straight drag use drag X1 Y1 X2 Y2 "
     "in one command instead of separate hold/move/release lines."
 )
 

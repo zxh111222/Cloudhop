@@ -95,7 +95,7 @@ def compact_prompt(
                 'point "Click the Apply button" delegates a single tricky mouse step. Type and press yourself.'
             )
         if draw:
-            lines.extend((_INK, "Mark important targets before acting. For questions use answer then done."))
+            lines.extend((_INK, "Use overlays when requested. For questions use answer then done."))
     if elements:
         lines.append(_ELEMENT)
         lines.append('point #N "label"' if guide else 'press #N, focus #N, type #N "text"')

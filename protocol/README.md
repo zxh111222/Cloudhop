@@ -107,6 +107,13 @@ without this capability keep the ordinary task flow.
   `click.aim` with `ax.query` supports an optional `aim` probe for a labeled
   left click. Only a unique `matched` result can bind an `aim_id`. The client
   rechecks the target at dispatch and rejects stale or unsupported references.
+  A paired Mac in Drive can additionally offer `click.find` for a complete,
+  user-supplied list of two to six distinct quoted button names. Only this
+  lookup sets `aim.find`. It sends zero placeholders for both coordinates
+  and uses `start`, then the preceding successful click's `aim_id`. Each
+  step needs a fresh frame, an exact unique enabled button in the same
+  focused window, the ordinary safety decision and a new one-use binding.
+  A lost acknowledgement, timeout or unchanged screen ends the sequence.
   See [the protocol notes](../docs/PROTOCOL.md) for scope and invalidation.
 - The macOS client advertises `instant.only`. A supporting service sets
   `session.created.instant_only` to true. A client must see that response before

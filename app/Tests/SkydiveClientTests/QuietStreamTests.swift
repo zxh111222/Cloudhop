@@ -38,6 +38,58 @@ import Testing
     /// Wait until what the capture queue was given has run.
     func drain(_ c: ScreenCapturer) { c.queue.sync {} }
 
+    @Test func inputResponseUsesOnlyNewPicturesAndIsRateLimited() throws {
+        let (c, box) = try capturer(quiet: 0.05)
+        let posted = c.clock.now()
+        c.responseTick(after: posted)
+        drain(c)
+        let sent = try #require(box.frames.first)
+        #expect(try #require(sent.captured) >= posted)
+        #expect(box.asked == 1 && c.framesSeen == 1)
+        // Ignore a stream callback whose buffer predates this snapshot.
+        c.process(try SecureFieldMaskTests.white(), status: nil, displayTime: nil, captured: posted - 0.1)
+        c.responseTick(after: c.clock.now())
+        drain(c)
+        #expect(box.asked == 1 && c.framesSeen == 1)
+    }
+
+    @Test func responseSkipsAStreamThatWonAndNeverBypassesMasks() throws {
+        let (c, box) = try capturer(quiet: 0.05)
+        let posted = c.clock.now()
+        c.process(try SecureFieldMaskTests.white(), status: nil, displayTime: nil, captured: c.clock.now())
+        c.responseTick(after: posted)
+        drain(c)
+        #expect(box.asked == 0 && box.frames.count == 1)
+        let (d, dbox) = try capturer(quiet: 0.1)
+        d.secureFields = { _ in .hold(.focusedUnknown) }
+        d.responseTick(after: d.clock.now())
+        drain(d)
+        #expect(dbox.asked == 1 && dbox.frames.isEmpty)
+        let (s, sbox) = try capturer(quiet: 1)
+        s.stop()
+        s.responseTick(after: s.clock.now())
+        drain(s)
+        #expect(sbox.asked == 0)
+    }
+
+    @Test func lateOrSupersededResponseDropsWithoutChangingTheBaseline() throws {
+        let (c, box) = try capturer(quiet: 0.01, answer: false)
+        c.responseTick(after: c.clock.now() - 0.5)
+        #expect(box.asked == 0)
+        c.responseTick(after: c.clock.now())
+        #expect(box.asked == 1)
+        c.filterGeneration += 1
+        box.pending?(try SecureFieldMaskTests.white())
+        drain(c)
+        #expect(box.frames.isEmpty && !c.snapshotPending)
+        var low = CaptureOptions()
+        low.maxFPS = 2
+        let economy = ScreenCapturer(options: low, clock: SessionClock()) { _ in Issue.record("unexpected frame") }
+        economy.snapshot = { _, _ in Issue.record("unexpected snapshot") }
+        economy.responseTick(after: economy.clock.now())
+        #expect(!economy.snapshotPending)
+    }
+
     @Test func aSilentStreamGetsAFreshPictureAsAHeartbeat() throws {
         let (c, box) = try capturer(quiet: 1.5)
         let before = c.clock.now()

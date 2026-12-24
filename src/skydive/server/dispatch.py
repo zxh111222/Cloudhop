@@ -703,7 +703,7 @@ class SessionBrain(Brain):
         await self.report_updates()
         return result
 
-    async def raw(self, lines, *, planned_frame=None):
+    async def raw(self, lines, *, planned_frame=None, bound_click: Command | None = None):
         # An instant line was calculated in this frame's coordinate system.
         # Never silently assign it to a newer crop while publishing task state.
         frame = planned_frame if planned_frame is not None else self.ring.newest()
@@ -715,6 +715,16 @@ class SessionBrain(Brain):
         commands = [parse_line(line, width=frame.width, height=frame.height, elements=table) for line in lines]
         if any(not isinstance(c, Command) or "\n" in line or "\r" in line for c, line in zip(commands, lines)):
             raise ValueError("invalid command batch")
+        if bound_click is not None:
+            if (
+                len(commands) != 1
+                or bound_click.verb != "click"
+                or not bound_click.args.get("aim_id")
+                or commands[0].raw != bound_click.raw
+                or not bound_click.args.get("aim_target")
+            ):
+                raise ValueError("invalid named target")
+            commands = [bound_click]
         self.task = "Direct commands"
         # The gate names what a pixel click lands on from this table (a
         # password field, a Pay button), as in a model turn.

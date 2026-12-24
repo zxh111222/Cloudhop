@@ -11,6 +11,8 @@ struct AimLock {
     let pixel: (x: Int, y: Int)
     let role: String
     let verify: () -> Bool
+    var buttonWindow: ButtonWindow?
+    var previous: String?
 }
 
 enum AimReply {
@@ -188,17 +190,26 @@ extension ClientSession {
               !ClickPrecision.normalized(q.label).isEmpty, q.label.count <= 64,
               let m = frames[q.frame_seq], m == latest,
               q.x >= 0, q.x < m.shotW, q.y >= 0, q.y < m.shotH else { reply("stale"); return }
+        if let find = q.find {
+            guard capabilities.contains("click.find"), q.x == 0, q.y == 0, !inputUnfinished,
+                  find == "start" || lastButton?.permits(find, frame: q.frame_seq, mapping: m, now: clock.now()) == true
+            else { reply("stale"); return }
+        }
         let ticket = generation
+        let prior = q.find == "start" ? nil : lastButton?.window
+        let lookup = findButton
         let probe = aimProbe
         axWork.async { [weak self] in
             guard let self, self.generation == ticket else { return }
-            let result = probe(q, m, bound)
+            let result = q.find == nil ? probe(q, m, bound) : lookup(q, m, bound, prior)
             DispatchQueue.main.async {
                 guard !self.stopped, self.generation == ticket, self.framesHeld == nil,
                       self.frames[q.frame_seq] == m, self.latest == m else { reply("stale"); return }
                 switch result {
                 case .refused(let why): reply(why)
                 case .matched(let lock):
+                    guard q.find == lock.previous, (lock.buttonWindow != nil) == (q.find != nil),
+                          q.find == nil || prior == nil || lock.buttonWindow == prior else { reply("stale"); return }
                     if self.aimLocks.count >= 16 { self.aimLocks.removeAll() }
                     self.aimLocks[key] = lock
                     // No AX strings, neighboring labels, values, app or window names.
@@ -252,6 +263,14 @@ extension ClientSession {
                   wire.frame_seq == target.seq, target.mapping == base,
                   framesHeld == nil, let mapping = base?.pinned(target.point, x: pixel.x, y: pixel.y)
             else { throw AimError.stale }
+            if let window = target.buttonWindow {
+                guard capabilities.contains("click.find"), wire.mode == "drive", let previous = target.previous,
+                      previous == "start" || (lastButton?.window == window &&
+                          lastButton?.permits(previous, frame: target.seq, mapping: target.mapping, now: clock.now()) == true)
+                else { throw AimError.stale }
+                lastButton = nil
+                pendingButton = ButtonReceipt(key: key, window: window, mapping: target.mapping, seq: target.seq, time: clock.now())
+            }
             return Landing(mapping: mapping, verify: target.verify)
         }
         if let key = wire.pointer_id {

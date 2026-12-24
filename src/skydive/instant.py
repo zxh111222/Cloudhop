@@ -167,7 +167,7 @@ class InstantError(ValueError):
 
 @dataclass(frozen=True)
 class Intent:
-    kind: str  # open | scroll | press | click | type | repeat
+    kind: str  # open | scroll | press | click | type | repeat | buttons
     text: str = ""  # open: the name; type: the text
     keys: tuple[str, ...] = ()
     dx: int = 0
@@ -176,7 +176,47 @@ class Intent:
     count: int = 1
     scale: float = 1.0  # repeat: 1 = again, 0.5 = a little more
     project_id: str | None = None  # opaque paired Mac window binding, never a title or path
+    labels: tuple[str, ...] = ()  # explicit ordered buttons, verified locally, one frame at a time
     pages: float = 0.0  # scroll: signed pages (down > 0); plan() turns it into pixels of the frame
+
+
+# No target for this path is ever learned from a screen, a previous task
+# or a model. Keep the grammar small enough for a user to audit at a glance.
+_BUTTON_START = re.compile(
+    r"(?:请|請)?(?:帮我|幫我)?(?:快速)?(?:依次|依序|逐个|按顺序|按順序)(?:点击|點擊|点|點|单击|單擊)\s*"
+    r"|(?:please\s+)?click\s+(?:in order|in sequence)\s+",
+    re.I,
+)
+_BUTTON = re.compile(r'「([^「」]{1,48})」|“([^“”]{1,48})”|"([^"]{1,48})"')
+_SEP = re.compile(r"\s*(?:、|,|，|→|->)\s*")
+
+
+def ordered_buttons(text: str) -> Intent | None:
+    """Only a complete, quoted list qualifies. Never execute its prefix."""
+    if not 1 <= len(text) <= 384 or not text.isprintable():
+        return None
+    text = text.strip()
+    if not (start := _BUTTON_START.match(text)):
+        return None
+    labels: list[str] = []
+    pos = start.end()
+    while len(labels) < 6:
+        match = _BUTTON.match(text, pos)
+        if not match:
+            return None
+        label = next(value for value in match.groups() if value)
+        if not label.strip() or label != label.strip() or any(ch in label for ch in '「」“”"'):
+            return None
+        if label.casefold() in {prior.casefold() for prior in labels}:
+            return None
+        labels.append(label)
+        if text[match.end() :] in ("", ".", "。", "!", "！"):
+            return Intent("buttons", labels=tuple(labels)) if len(labels) >= 2 else None
+        sep = _SEP.match(text, match.end())
+        if not sep:
+            return None
+        pos = sep.end()
+    return None
 
 
 # Match whole phrases, not substrings. No prefix of a longer instruction may

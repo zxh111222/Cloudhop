@@ -18,6 +18,8 @@ public struct ExecOutcome: Sendable {
     public var planned: [OSEvent]
     /// Global point the companion should fly to, if any.
     public var cursor: CGPoint?
+    /// Local receipt for a real, observed Drive move. Never sent to a model.
+    var pointerOrigin: CGPoint?
     /// For the user only (client log, pill), never sent to the brain: may
     /// name other apps, e.g. "Blocked by Slack".
     public var localNote: String?
@@ -58,6 +60,9 @@ public final class Executor {
     /// App name or bundle id to aim background input at; nil = the app under the point.
     public var targetApp: String?
     public let poster: EventPoster
+    var checksDrivePointer: Bool
+    var mayPostPointer: () -> Bool = { CGEventPoster.canPost }
+    var waitForPointer: (useconds_t) -> Void = { usleep($0) }
     public let clock: SessionClock
     public private(set) var held = HeldState()
     /// Where the last posted pointer event went, and where the held mouse
@@ -215,6 +220,7 @@ public final class Executor {
         self.targetApp = targetApp
         // Dry-run and Guide never get a poster that can reach the OS.
         self.poster = poster ?? (mode == .dryRun || mode == .guide ? RecordingPoster() : CGEventPoster())
+        self.checksDrivePointer = self.poster is CGEventPoster
         self.clock = clock
     }
 
@@ -267,7 +273,7 @@ public final class Executor {
     }
 
     func execute(_ cmd: Command, mapping: Mapping?, confirmed: Bool, project: ProjectWindow?,
-                 current: @escaping () -> Bool) -> ExecOutcome {
+                 recheck: (() -> Bool)? = nil, current: @escaping () -> Bool) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -329,11 +335,11 @@ public final class Executor {
             var refusal: String?
             do {
                 let t = clock.now()
-                try postAll(planned, to: .process(pid)) { [unowned self] in
+                try postAll(planned, to: .process(pid), beforeKey: { [unowned self] in
                     guard current() else { return false }
                     refusal = self.projectCheck(project, keys, self.mode == .background)
                     return refusal == nil && current()
-                }
+                })
                 return ExecOutcome(ok: true, via: "project-keys", postedAt: t, planned: planned)
             } catch {
                 return ExecOutcome(ok: false, error: refusal ?? "project_changed", via: "none", planned: planned)
@@ -396,9 +402,39 @@ public final class Executor {
                 // A release goes where its key went down.
                 keysTo = keyPID.map { .process($0) }
             }
-            let t = clock.now()
+            var origin: CGPoint?
+            var receipt: (() throws -> Void)?
+            var t = clock.now()
+            if checksDrivePointer, planned.first?.kind == .mouseMove, let cursor,
+               ["click", "double", "move"].contains(cmd.verb), held.button == nil {
+                guard mayPostPointer() else { return ExecOutcome(ok: false, error: PostError.noPostAccess.description, via: "none") }
+                let previous = pointerLocation()
+                origin = CGPoint(x: previous.x, y: previous.y)
+                let clicking = cmd.verb != "move"
+                guard current() else { return ExecOutcome(ok: false, error: "stale_target", via: "none") }
+                receipt = { [unowned self] in
+                    // HID posting is asynchronous. Check the destination
+                    // before the first down, never replay the click.
+                    try self.checkPointerArrival(cursor, current: current)
+                    if clicking {
+                        if self.targetApp != nil, self.restrictClicksToTarget {
+                            guard let stack = self.windowStack(),
+                                  CaptureSource.offTarget(planned, stack: stack, pointer: self.pointerLocation(),
+                                                          hitOwner: WindowHit.owner) == nil else { throw PostError.targetMoved }
+                        }
+                        guard recheck?() ?? true else { throw PostError.targetMoved }
+                        guard current(), self.pointerReached(cursor) else { throw PointerInterrupted() }
+                        // A frame caused by hovering predates the click.
+                        t = self.clock.now()
+                    }
+                }
+            }
             do {
-                try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard)
+                try postAll(planned, to: .system, keysTo: keysTo, beforeKey: keyGuard, afterMove: receipt)
+            } catch is PointerInterrupted {
+                var refused = ExecOutcome(ok: false, error: "pointer_interrupted", via: "hid-events", planned: planned)
+                refused.localNote = "光标未停在目标处，已中止操作。"
+                return refused
             } catch is TargetLeftFront {
                 // Keys stop only on the pid path, so what went out went to the pid.
                 return ExecOutcome(ok: false, error: Self.targetChanged, via: keysTo != nil ? "pid-events" : "hid-events",
@@ -411,17 +447,42 @@ public final class Executor {
             // Keys posted to the shared app's process are not HID events.
             let via = planned.isEmpty ? "noop"
                 : keysTo != nil && planned.allSatisfy({ Self.isKey($0) || $0.kind == .sleep }) ? "pid-events" : "hid-events"
-            return ExecOutcome(ok: true, via: via, postedAt: t, planned: planned, cursor: cursor)
+            var outcome = ExecOutcome(ok: true, via: via, postedAt: t, planned: planned, cursor: cursor)
+            outcome.pointerOrigin = origin
+            return outcome
         case .background:
             return background(cmd, planned: planned, planHeld: planHeld, cursor: cursor, selection: selection)
         }
+    }
+
+    private struct PointerInterrupted: Error {}
+
+    private func pointerReached(_ target: CGPoint) -> Bool {
+        let actual = pointerLocation()
+        return hypot(actual.x - target.x, actual.y - target.y) <= 1.5
+    }
+
+    private func checkPointerArrival(_ target: CGPoint, current: () -> Bool) throws {
+        // Poll on the input queue only. Esc and a physical takeover
+        // invalidate current(). No extra movement events are synthesized.
+        for _ in 0..<16 {
+            guard current() else { throw PointerInterrupted() }
+            if pointerReached(target) {
+                waitForPointer(8_000)
+                guard current(), pointerReached(target) else { throw PointerInterrupted() }
+                return
+            }
+            waitForPointer(4_000)
+        }
+        throw PointerInterrupted()
     }
 
     /// `beforeKey`: checked before each key down and unicode chunk; false
     /// stops the batch (held keys are released) with `TargetLeftFront`.
     /// `keysTo`: where key and unicode events go instead of `target`
     /// (Private Drive: the shared app's pid).
-    func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil, beforeKey: (() -> Bool)? = nil) throws {
+    func postAll(_ evs: [OSEvent], to target: PostTarget, keysTo: PostTarget? = nil,
+                 beforeKey: (() -> Bool)? = nil, afterMove: (() throws -> Void)? = nil) throws {
         do {
             for e in evs {
                 if let beforeKey, e.kind == .keyDown || e.kind == .unicode, !beforeKey() { throw TargetLeftFront() }
@@ -452,6 +513,7 @@ public final class Executor {
                 default: break
                 }
                 if let at { lastPoint = at }
+                if e.kind == .mouseMove { try afterMove?() }
             }
         } catch {
             releaseAll()
@@ -948,7 +1010,7 @@ public final class Executor {
     /// refuse with `ax_focus_failed` instead, so the brain checks the line
     /// the normal way before it is sent again.
     public func executeElement(_ cmd: Command, node: AXNode, expected: ElementSnapshot, mapping: Mapping?,
-                               axOnly: Bool = false, confirmed: Bool = false) -> ExecOutcome {
+                               axOnly: Bool = false, confirmed: Bool = false, current: @escaping () -> Bool = { true }) -> ExecOutcome {
         injected.begin()
         defer { injected.end() }
         let selection = selectedAll
@@ -995,7 +1057,10 @@ public final class Executor {
             switch c {
             case .click:
                 guard let exact = m.pinned(p, x: shot.x, y: shot.y) else { return fail("stale_target") }
-                return execute(.click(x: shot.x, y: shot.y, button: .left, count: 1), mapping: exact)
+                return execute(.click(x: shot.x, y: shot.y, button: .left, count: 1), mapping: exact,
+                               confirmed: confirmed, project: nil, recheck: {
+                                   current() && ElementCheck.changed(expected, ElementReader.snapshot(node)) == nil
+                               }, current: current)
             default: return execute(c, mapping: m)
             }
         }

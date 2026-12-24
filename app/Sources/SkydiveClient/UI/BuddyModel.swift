@@ -119,6 +119,63 @@ public final class BuddyModel: ObservableObject {
         landingUntil = Self.now + 0.55
     }
 
+    /// Both ends are local Quartz points. Keep the last few completed
+    /// deliveries visible across fast steps without delaying the input queue.
+    struct Delivery: Identifiable {
+        let id = UUID()
+        let origin: CGPoint
+        let point: CGPoint
+        let clicks: Int
+        let time: Double
+        static let lifetime = 0.88
+    }
+    @Published private(set) var deliveries: [Delivery] = []
+
+    func delivered(_ result: ExecOutcome) {
+        guard result.ok, result.via == "hid-events", let start = result.pointerOrigin, let end = result.cursor else { return }
+        previewing = false
+        flightRipples = false
+        guard visible else { return }
+        let clicks = result.planned.lazy.filter { $0.kind == .mouseDown }.count
+        let receipt = Delivery(origin: start, point: end, clicks: clicks, time: Self.now)
+        deliveries = Array(deliveries.suffix(2)) + [receipt]
+        // The real pointer has arrived. Let the companion settle beside
+        // the button quickly, leaving its label and exact hit point clear.
+        let park = CGPoint(x: end.x + Theme.Buddy.restOffset.width, y: end.y + Theme.Buddy.restOffset.height)
+        if Theme.Motion.reduce {
+            flight = nil
+            pose.tip = park
+        } else {
+            var f = Flight.plan(from: pose.tip, to: park, at: receipt.time)
+            f.duration = min(f.duration, 0.21 / Theme.Buddy.speed.factor)
+            flight = f
+        }
+    }
+
+    /// The command box closes in Drive. Keep the most recent delivery
+    /// visible beside the pointer without obscuring consent, mic or errors.
+    var pillText: String {
+        if state == .working || state == .thinking, let last = deliveries.last {
+            if last.clicks == 0 { return "光标已移动" }
+            if last.clicks == 2 { return "已双击 · 查看结果" }
+            return last.clicks == 1 ? "已点击 · 查看结果" : "已点击 \(last.clicks) 次"
+        }
+        switch labelText {
+        case "Thinking": return "正在处理"
+        case "Working": return "正在操作"
+        case "Listening": return "正在听"
+        case "Paused": return "已暂停"
+        case "Stopped": return "已停止"
+        case "Done": return "已完成"
+        case "Waiting for you": return "等待确认"
+        default: return labelText
+        }
+    }
+
+    func clearDeliveries() {
+        if !deliveries.isEmpty { deliveries = [] }
+    }
+
     public var followPointer = true
     /// Global frame of the visible pill (for click routing), set by the view.
     public var pillRect: CGRect?
@@ -347,6 +404,9 @@ public final class BuddyModel: ObservableObject {
         var p = pose
         p.time = t
         if landingPoint != nil, t >= landingUntil { landingPoint = nil }
+        if let first = deliveries.first, t - first.time >= Delivery.lifetime {
+            deliveries.removeAll { t - $0.time >= Delivery.lifetime }
+        }
         // mic level: 40 ms attack, 180 ms release
         let tau = rawLevel > micLevel ? 0.04 : 0.18
         let lv = micLevel + (rawLevel - micLevel) * (1 - exp(-dt / tau))

@@ -165,7 +165,7 @@ public struct LabelPill: View {
                 .frame(width: 18, height: 18)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Stop task")
+            .accessibilityLabel("停止任务")
         }
         .padding(.leading, 10)
         .padding(.trailing, 4)

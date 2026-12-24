@@ -120,6 +120,7 @@ RETARGET_POLL_S = 0.05
 # cannot change and more turns only repeat the refusal.
 REFUSED_TURNS_LIMIT = 3
 REFUSED_STUCK = "every line was refused"
+UNCHANGED_SEQUENCE = "已发送点击，但没有观察到画面变化。已停止连续点击，请核对窗口。"
 # Told after an app opened in Background mode (the client said `open: app`).
 BACKGROUND_OPENED = (
     "{line} ran. In Background mode the app opens but stays behind the window in front, so the screenshot "
@@ -2056,6 +2057,15 @@ class Brain:
             or (self.frame_ready and frame is not None and not self.frame_ready(frame))
         )
 
+    def _one_click_per_frame(self) -> bool:
+        return (
+            self.cfg.click_aim
+            and not self.cfg.background
+            and not self.cfg.dry_run
+            and not self.cfg.guide
+            and aim.click_sequence(self.task)
+        )
+
     async def _turn(self, turn: int) -> tuple[int, bool]:
         """Run one planner turn. Returns (#commands, stopped_early)."""
         frames = self.ring.latest(self.cfg.frames_per_turn)
@@ -2139,8 +2149,11 @@ class Brain:
             draw=self.cfg.draw,
             draw_visible=self.cfg.draw_visible,
         )
+        stepwise = self._one_click_per_frame()
         if self.cfg.click_aim:
             prompt += "\n" + aim.INSTRUCTION
+        if stepwise:
+            prompt += "\n" + aim.SEQUENCE_HINT
         prompt = named_prompt(prompt, self.cfg.assistant_name)
         messages = [Message("system", prompt), Message("user", context)]
         self.print(
@@ -2200,6 +2213,7 @@ class Brain:
         text_parts: list[str] = []
 
         done_queued = False
+        click_queued = False
         cut = ""
         # A rejected line stops the rest of its reply: the lines after it were
         # written on the assumption that it ran (`type #7 "..."` refused, then
@@ -2209,10 +2223,16 @@ class Brain:
         skipped: list[str] = []
 
         async def handle(parsed: list, now: float, ls: float | None) -> None:
-            nonlocal n_cmds, done_queued, rejected
+            nonlocal n_cmds, done_queued, click_queued, rejected
             pt = getattr(self.provider, "timing", None)
             headers_t = _mono_to_session(self.clock, getattr(pt, "headers_at", None))
             for p in parsed:
+                if click_queued:
+                    # Discard *before* AX lookup, assessment and dispatch. A
+                    # coordinate or done planned on the old screen cannot be
+                    # evidence for what appeared in response to this click.
+                    self._log("after_click", turn=turn)
+                    continue
                 if done_queued:
                     # `done` ends the turn: lines the model wrote after it never run.
                     self.print(f"ignored after done: {p.raw}")
@@ -2257,6 +2277,8 @@ class Brain:
                 queue.put_nowait((p, t, assessment, plan))
                 if p.verb == "done":
                     done_queued = True
+                elif stepwise and p.verb in ("click", "double", "el_press") and not self._planned_held:
+                    click_queued = True
 
         guard = StreamGuard()
         try:
@@ -3215,8 +3237,22 @@ class Brain:
                     break
                 result.status, result.summary = "done", summary
                 break
-            # Let the screen react before the next observation.
-            await self._settle()
+            # Let the screen react before the next observation. A second
+            # model turn looking at the exact same board could post the
+            # previous successful click again. Do not repeat it on timeout.
+            no_change = await self._settle()
+            if (
+                no_change
+                and self._one_click_per_frame()
+                and self._turn_verbs.intersection({"click", "double", "el_press"})
+                and not self._refused_turn
+                and not self.interrupted.is_set()
+            ):
+                result.status = "stuck"
+                result.stuck_reason = UNCHANGED_SEQUENCE
+                result.error = "no visible response to the last sequence click"
+                self._log("unchanged_sequence", turn=turn)
+                break
             if self._after_repeat(changes0, result):
                 break
         if self.interrupted.is_set():

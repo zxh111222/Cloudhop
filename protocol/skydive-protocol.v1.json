@@ -23,7 +23,7 @@
   },
   "x-modes": ["dry-run", "background", "drive", "guide"],
   "x-default-mode": "dry-run",
-  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "planner.usage", "instant.only", "voice.review", "voice.turns", "chat.only", "conversation.assist", "planner.progress", "project.keys", "click.aim", "pointer.exact"],
+  "x-capabilities": ["ax.query", "ax.elements", "live", "voice.out", "draw", "draw.visible", "routines", "planner.usage", "instant.only", "voice.review", "voice.turns", "chat.only", "conversation.assist", "planner.progress", "project.keys", "click.aim", "pointer.exact", "click.find"],
   "x-client-errors": ["stale_target", "no_frame_mapping", "no_target_app", "off_target_window", "off_target_element", "element_disabled", "background_focus", "bad_command", "draw_limit", "draw_secure_field", "draw_paused", "secure_field"],
   "x-observed-via": ["ax-press", "ax-focus", "ax-insert", "ax-value", "ax-confirm", "pid-events", "hid-events", "dry-run", "noop", "overlay"],
   "x-draw": {
@@ -582,7 +582,8 @@
       "properties": {"query_id": {"type": "string"}, "app": {"type": ["string", "null"]},
         "aim": {"type": "object", "required": ["frame_seq", "x", "y", "label"], "additionalProperties": false,
                 "properties": {"frame_seq": {"type": "integer", "minimum": 0}, "x": {"type": "integer", "minimum": 0},
-                  "y": {"type": "integer", "minimum": 0}, "label": {"type": "string", "minLength": 1, "maxLength": 64}}}},
+                  "y": {"type": "integer", "minimum": 0}, "label": {"type": "string", "minLength": 1, "maxLength": 64},
+                  "find": {"type": "string", "pattern": "^(start|aim_[0-9a-f]{32})$", "description": "Only with click.find and x=y=0. Exact user-specified button in the focused window. Start a list or reference its previous successful Drive click."}}}},
       "examples": [{"query_id": "ax_1"}]
     }
   }

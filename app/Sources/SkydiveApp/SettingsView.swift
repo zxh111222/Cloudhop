@@ -102,7 +102,7 @@ struct SettingsView: View {
                             .accessibilityLabel("画面采样")
                         Text("快速").font(T.caption).foregroundStyle(P.ink3)
                     }
-                    Text("最高每秒 \(Int(AppState.captureFPS(state.speed))) 帧。更快的采样可减少等待，也会增加耗电。确认时限不变。").font(T.callout).foregroundStyle(P.ink2)
+                    Text("常规采样每秒 \(Int(AppState.captureFPS(state.speed))) 帧。接管点击后按需补一帧，省电档除外。快速档会增加耗电。").font(T.callout).foregroundStyle(P.ink2)
                 }
                 .disabled(state.current != nil || state.live || state.listening)
                 Toggle(isOn: $state.fineTargets) {

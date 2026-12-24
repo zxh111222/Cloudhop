@@ -15,6 +15,7 @@ struct PopoverView: View {
     @Environment(\.accessibilityReduceTransparency) private var solidBackground
     @ViewState private var activityHeight: CGFloat = 0
     @ViewState private var readFullAnswer = false
+    @ViewState private var expandedSteps: String?
     @FocusState var askFocused: Bool
 
     /// The controller for the popover or the floating window. AppKit places
@@ -623,9 +624,7 @@ struct PopoverView: View {
             }
             return "正在等待模型响应"
         }
-        if t.steps.last?.status == .waiting { return "等待确认" }
-        let n = t.steps.filter { $0.status == .done && $0.ok }.count
-        return n > 0 ? "已完成 \(n) 步" : "正在执行"
+        return t.controlProgress
     }
 
     func now(_ t: TaskRecord) -> some View {
@@ -634,6 +633,12 @@ struct PopoverView: View {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.mini)
                     Text(activityLabel(t)).font(T.caption).foregroundStyle(P.ink2)
+                    if t.mode == "drive" && t.steps.count > 3 {
+                        Spacer()
+                        Button(expandedSteps == t.id ? "收起步骤" : "全部步骤") {
+                            expandedSteps = expandedSteps == t.id ? nil : t.id
+                        }.buttonStyle(LinkButton())
+                    }
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     HStack {
@@ -646,7 +651,7 @@ struct PopoverView: View {
                     ZStack(alignment: .topLeading) {
                         Rectangle().fill(P.hairlineStrong).frame(width: 1).padding(.leading, 7.5).padding(.vertical, 8)
                         VStack(alignment: .leading, spacing: 0) {
-                            ForEach(t.steps) { s in
+                            ForEach(t.steps.suffix(t.mode == "drive" && expandedSteps != t.id ? 3 : t.steps.count)) { s in
                                 stepRow(s, time: ctx.date.timeIntervalSinceReferenceDate)
                                     .transition(.move(edge: .top).combined(with: .opacity))
                             }
@@ -661,7 +666,7 @@ struct PopoverView: View {
     func stepRow(_ s: Step, time: Double) -> some View {
         HStack(spacing: 8) {
             StepGlyph(status: s.status, time: time).background(Circle().fill(P.surface))
-            Text(s.text).font(s.status == .active || s.status == .waiting ? T.headline : T.body)
+            Text(s.displayText).font(s.status == .active || s.status == .waiting ? T.headline : T.body)
                 .foregroundStyle(s.status == .todo ? P.ink3 : P.ink).lineLimit(1)
             Spacer()
             if s.status == .waiting {

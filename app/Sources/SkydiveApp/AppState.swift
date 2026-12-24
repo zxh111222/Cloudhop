@@ -36,6 +36,30 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var usage: PlannerUsage?
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
     var landed: Bool { state == "done" }
+
+    /// Session progress reports deliveries, never drawings or planned lines.
+    /// An accepted event is not evidence of a changed button or a finished task.
+    var controlProgress: String {
+        guard let last = steps.last else { return "正在处理" }
+        if last.status == .waiting { return "等待确认" }
+        if last.status == .failed || !last.ok { return last.text }
+        if mode == "guide" { return "正在指引" }
+        if mode == "dry-run" || last.via == "dry-run" { return "正在预演" }
+        let clicks = steps.reduce(0) { $0 + $1.deliveredClicks }
+        if clicks > 0 { return "已点击 \(clicks) 次 · 正在查看新画面" }
+        if last.via == "ax-press" { return "已触发控件 · 正在查看新画面" }
+        if last.via == "pid-events" || last.via == "project-keys" || last.via == "hid-events" {
+            switch CommandParser.parse(last.line)?.command {
+            case .press?: return "已发送快捷键"
+            case .move? where last.via == "hid-events": return "光标已移动"
+            case .click?, .double?: return "已发送后台点击"
+            default: return "已发送操作"
+            }
+        }
+        if last.via == "overlay" { return "正在标注位置" }
+        if last.via == "virtual" { return "正在后台定位" }
+        return "正在查看画面"
+    }
 }
 
 /// A request waiting for the brain. A string literal is a typed request.
@@ -1039,13 +1063,35 @@ final class AppState: ObservableObject {
         }
     }
 
+    /// A native Keychain dialog may be waiting behind the command box.
+    /// Never suggest that a model request has started during this read.
+    private func keyReadProgress(_ attempt: UUID, waiting: Bool) {
+        guard connectionAttempt == attempt, status == .connecting else { return }
+        let message = "正在读取钥匙串。若 macOS 弹出提示，请核对请求方为 Cloudhop 后选择「允许」。"
+        if waiting {
+            brainNote = message
+        } else if brainNote == message {
+            brainNote = "正在启动本机服务…"
+        }
+    }
+
     /// Starts the brain we own (or finds one running), then calls `done` on
     /// the main queue; replaced in tests so no real brain starts.
     lazy var ensureBrain: (String, @escaping (BrainProcess.Outcome) -> Void) -> Void = { [unowned self] url, done in
         let accounts = self.brainAccounts
         let read = self.brainKeys
+        let attempt = self.connectionAttempt
         self.brain.ensure(brainURL: url, providerSpec: self.brainProviderSpec, arguments: self.brainArguments, requireOwned: true,
-                          keys: { read(accounts) }, done: done)
+                          keys: { [weak self] in
+                              guard !accounts.isEmpty else { return [:] }
+                              let notice = DispatchWorkItem { [weak self] in self?.keyReadProgress(attempt, waiting: true) }
+                              DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: notice)
+                              defer {
+                                  notice.cancel()
+                                  DispatchQueue.main.async { [weak self] in self?.keyReadProgress(attempt, waiting: false) }
+                              }
+                              return read(accounts)
+                          }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a
@@ -2053,6 +2099,36 @@ final class AppState: ObservableObject {
 }
 
 extension Step {
+    var deliveredClicks: Int {
+        guard status == .done, ok, via == "hid-events" else { return 0 }
+        switch CommandParser.parse(line)?.command {
+        case .click(_, _, _, let count)?: return count
+        case .double?: return 2
+        case .pressElement?: return 1
+        default: return 0
+        }
+    }
+
+    var displayText: String {
+        guard status == .done, ok else { return text }
+        if via == "dry-run" { return "预演 · 未发送输入" }
+        if via == "ax-press" { return "已触发控件" }
+        if deliveredClicks > 0 { return deliveredClicks == 1 ? "已点击" : "已点击 \(deliveredClicks) 次" }
+        switch CommandParser.parse(line)?.command {
+        case .inspect?: return "已放大查看目标"
+        case .move?: return via == "hid-events" ? "已移动鼠标" : "已定位"
+        case .click?, .double?: return via == "pid-events" ? "已发送后台点击" : text
+        case .press(let keys)?: return "已按下 " + keys.joined(separator: "+")
+        case .scroll?: return "已滚动"
+        case .drag?: return "已拖动"
+        case .wait?: return "已等待"
+        case .open(let app)?: return "已打开 \(app)"
+        case .note?: return "已记录观察结果"
+        case .pointAt?, .pointElement?: return "已标出位置"
+        default: return text
+        }
+    }
+
     /// What history.json keeps of this step: a typed value only as its length
     /// ("Typed 12 chars"), never the text. The step on screen keeps the words
     /// until the app quits. Older files lose their typed text on the next save.
@@ -2086,6 +2162,7 @@ extension Step {
         let why: String
         switch error {
         case "stale_target": why = "目标或画面已变化"
+        case "pointer_interrupted": why = "光标未停在目标处"
         case "no_target_app", "no_target": why = "未找到目标应用"
         case "mode_unavailable": why = "当前模式不支持"
         case "no permission to post events (Accessibility)": why = "需要辅助功能权限"

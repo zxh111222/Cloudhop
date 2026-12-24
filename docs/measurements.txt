@@ -1,3 +1,35 @@
+Cloudhop 0.4.1 build 13 / Freefall 88520b21c6afdb85ad616d3486ca6cf988a40eeb
+2026-12-24 (Asia/Shanghai) | Apple M6 | arm64 | macOS 27.2.1 | Swift 6.4.2 | Python 3.13.18
+scripts/bench_pixels.sh, scripts/bench_history.py, scripts/bench_wire.py, scripts/bench_skydive.py
+
+idle upstream=58.85 µs  cloudhop=16.49 µs  speedup=3.57x  p95=68.74/19.65 µs
+text upstream=59.97 µs  cloudhop=17.32 µs  speedup=3.46x  p95=70.89/20.95 µs
+full upstream=59.75 µs  cloudhop=16.96 µs  speedup=3.52x  p95=66.76/18.38 µs
+seed    0  median before=   48.46 µs  after=  18.25 µs  speedup=2.66x
+seed  100  median before=  108.35 µs  after=  20.67 µs  speedup=5.24x
+seed 1000  median before=  643.71 µs  after=  32.38 µs  speedup=19.88x
+seed 5000  median before= 3188.17 µs  after=  95.17 µs  speedup=33.50x
+seed    0 median 422.69 -> 375.79 µs (1.12x), p95 600.12 -> 430.50 µs
+seed  100 median 483.69 -> 376.69 µs (1.28x), p95 599.58 -> 494.33 µs
+seed 1000 median 1038.21 -> 403.10 µs (2.58x), p95 1172.71 -> 514.25 µs
+Text tokens (o200k_base), first turn, no images, no chat wrappers
+screen     1309 ->   601  saved 54.1%  rows 0 -> 0
+app-24     1872 ->   992  saved 47.0%  rows 24 -> 24
+app-150    3539 ->  1422  saved 59.8%  rows 150 -> 56
+guide       849 ->   473  saved 44.3%  rows 0 -> 0
+sequence   1318 ->   698  saved 47.0%  rows 0 -> 0
+EN Freefall  local 8/8  1.885 µs/match
+EN Cloudhop  local 8/8  0.104 µs/match
+ZH Freefall  local 0/8  1.390 µs/match
+ZH Cloudhop  local 8/8  0.113 µs/match
+
+Isolated AppKit fixture, four board images, three real clicks, local test planner.
+250 ms intentional wait per target. No desktop frames, cloud inference or audio.
+Cumulative ms from submission: 303, 640, 981 to pointer receipts, 1038 to final observation.
+3/3 expected NSButton mouse-up receipts. Cursor restored, original foreground retained.
+
+--- Previous measurements ---
+
 Cloudhop 0.4.1 build 9 / Freefall 88520b21c6afdb85ad616d3486ca6cf988a40eeb
 2026-12-24 (Asia/Shanghai) | Apple M6 | arm64 | macOS 27.2.1 | Swift 6.4.2 | Python 3.13.18
 scripts/bench_pixels.sh, scripts/bench_history.py, scripts/bench_wire.py, scripts/bench_skydive.py

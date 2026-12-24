@@ -48,9 +48,12 @@ int main(void) {
         for (size_t i = 0; i < trial % 65; ++i)
             b[next_number() % COUNT] = (uint8_t)next_number();
         int left = SKY_COLUMNS, right = 0, top = SKY_ROWS, bottom = 0;
+        uint32_t expected[SKY_TILE_ROWS] = {0}, actual[SKY_TILE_ROWS];
+        memset(actual, 0xff, sizeof actual);
         for (int i = 0; i < COUNT; ++i) {
             if (abs(a[i] - b[i]) <= (int)trial) continue;
             int x = i % SKY_COLUMNS, y = i / SKY_COLUMNS;
+            expected[y / 4] |= 1u << (x / 8);
             if (x < left) left = x;
             if (x >= right) right = x + 1;
             if (y < top) top = y;
@@ -58,11 +61,20 @@ int main(void) {
         }
         bool different = sky_change(a, b, (uint8_t)trial, &bounds);
         assert(different == (bottom > 0));
+        SkyBounds tiled = {0};
+        assert(sky_change_tiles(a, b, (uint8_t)trial, &tiled, actual) == different);
+        assert(memcmp(expected, actual, sizeof expected) == 0);
+        if (different) assert(memcmp(&bounds, &tiled, sizeof tiled) == 0);
         if (different) {
             assert(bounds.left == left && bounds.right == right);
             assert(bounds.top == top && bounds.bottom == bottom);
         }
     }
+    memset(a, 0, COUNT);
+    memset(b, 255, COUNT);
+    uint32_t full[SKY_TILE_ROWS] = {0};
+    assert(sky_change_tiles(a, b, 254, &bounds, full));
+    for (int i = 0; i < SKY_TILE_ROWS; ++i) assert(full[i] == UINT32_MAX);
     puts("SkyPixels passed 256 randomized samples, bounds and invalid-argument checks.");
     return 0;
 }

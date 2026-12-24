@@ -23,13 +23,13 @@ from ..audio.early import EarlyTranscriber, early_enabled
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.stt import AudioTooLong, MissingSTTKey, SpeechOff, make_stt, voice_stays_local
 from ..audio.utterance import clean_transcript, heard_speech, is_stop
-from ..brain import BrainConfig
+from ..brain import BrainConfig, aim
 from ..brain.economy import PlannerUsage
-from ..brain.loop import REFUSED_STUCK
+from ..brain.loop import REFUSED_STUCK, UNCHANGED_SEQUENCE
 from ..brain.prompt import BACKGROUND_HINT
 from ..capture.ring import FrameRing
 from ..clock import SessionClock
-from ..commands import MAX_TYPE_CHARS, PIXELS, quote
+from ..commands import MAX_TYPE_CHARS, PIXELS, Command, quote
 from ..config import split_spec
 from ..decide import Question, get_decider
 from ..elements import ElementStore
@@ -237,7 +237,12 @@ def failure_message(result) -> str:
         # The repeat guard's error quotes the repeated lines, which can hold
         # text the model typed: never echoed to the overlay, History or log.
         # Its stuck_reason is plain words with no typed text.
-        text = "Stopped: " + (getattr(result, "stuck_reason", "") or "the same actions kept repeating without progress")
+        stuck = getattr(result, "stuck_reason", "")
+        text = (
+            UNCHANGED_SEQUENCE
+            if stuck == UNCHANGED_SEQUENCE
+            else "Stopped: " + (stuck or "the same actions kept repeating without progress")
+        )
     elif result.status == "stopped":
         text = "Task stopped" + (f": {result.summary}" if result.summary and result.summary != "stopped" else "")
     else:
@@ -1448,6 +1453,18 @@ class Session:
                         "error", code="instant", message="未定位到指定的项目。请将剪映或 Blender 项目窗口置于前台再试。"
                     )
                     return None
+            if (
+                intent is None
+                and user
+                and self.owner
+                and not self.local
+                and self.mode == "drive"
+                and self.consent
+                and not (self.live or mode or decider or project_id)
+                and resolve_platform(self.platform) == "macos"
+                and {"ax.query", "click.aim", "click.find"} <= self.capabilities
+            ):
+                intent = instant.ordered_buttons(text)
             if intent is None:
                 intent = instant.match(
                     text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
@@ -1763,6 +1780,54 @@ class Session:
         p = self.request_pointer
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
+    async def run_buttons(self, brain, labels, frame):
+        """No coordinates shared between steps. Stop on any uncertainty,
+        including an acknowledged click with no observed UI response."""
+        previous = None
+        generation = self._frame_generation
+        for index, label in enumerate(labels, 1):
+            prefix = f"第 {index} 步已停止。"
+            if (
+                not self.consent
+                or self.mode != "drive"
+                or self.frames_held
+                or self.state.get("held")
+                or self._frame_generation != generation
+                or self.frame_hold(frame) is not None
+                or brain._stopping()
+                or brain.gate.held
+            ):
+                raise instant.InstantError(prefix + "请核对原窗口和接管权限，并松开键鼠。")
+            cmd = await aim.find(self, label, frame, previous)
+            if not isinstance(cmd, Command):
+                raise instant.InstantError(prefix + "原窗口中没有唯一可见、可用的同名按钮。请核对窗口和按钮文字。")
+            if (
+                self.frames_held
+                or self._frame_generation != generation
+                or brain._stopping()
+                or self.state.get("held")
+                or not self.consent
+                or self.mode != "drive"
+            ):
+                raise instant.InstantError(prefix + "窗口或操作状态已改变，未点击。")
+            before = len(brain.timings)
+            await brain.raw([cmd.raw], planned_frame=frame, bound_click=cmd)
+            last = brain.timings[-1].extra if len(brain.timings) == before + 1 else {}
+            if (
+                last.get("verdict") not in ("allow", "confirm")
+                or last.get("error")
+                or last.get("skipped")
+                or brain._stopping()
+            ):
+                raise instant.InstantError(prefix + "未收到成功点击的回执，请核对当前界面。")
+            if await brain.screen_moved() is not True:
+                raise instant.InstantError(prefix + "已发送点击，未观察到画面变化。为避免重复点击，后续操作已取消。")
+            newer = self.ring.newest()
+            if not newer or newer.seq <= frame.seq or self._frame_generation != generation:
+                raise instant.InstantError(prefix + "未取得新的有效画面。")
+            previous = cmd.args["aim_id"]
+            frame = newer
+
     async def run_instant(self, t, intent, decider=None, *, pointer=None, pointer_id=None):
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called."""
@@ -1778,24 +1843,29 @@ class Session:
                 frame = self.ring.newest() or await self.ring.wait_first()
                 if frame is None:
                     raise instant.InstantError("No screen frame yet: Skydive needs Screen Recording to act.")
-                px = instant.pointer_in_frame(pointer["x"], pointer["y"], frame, self.displays) if pointer else None
-                if px and pointer_id:
-                    b.executor.pointer_id = pointer_id
-                lines = instant.plan(intent, frame.width, frame.height, px)
-                if intent.project_id:
-                    if not self.supports_project or self.state.get("held") or self.frames_held:
-                        raise instant.InstantError("请松开按键，确认原项目窗口可操作后再试。")
-                    b.executor.project_id = intent.project_id
-                await self.publish_tasks()
-                await b.raw(lines, planned_frame=frame)
-                failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
-                ran = not failed and len(b.timings) >= len(lines)
-                # A scroll the client accepted can still move nothing (the
-                # point is over a part that does not scroll, or the app
-                # ignores the event): it is done only when the screen shows it.
-                moved = True
-                if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
-                    moved = await b.screen_moved()
+                if intent.kind == "buttons":
+                    await self.publish_tasks()
+                    await self.run_buttons(b, intent.labels, frame)
+                    ran, moved = True, True
+                else:
+                    px = instant.pointer_in_frame(pointer["x"], pointer["y"], frame, self.displays) if pointer else None
+                    if px and pointer_id:
+                        b.executor.pointer_id = pointer_id
+                    lines = instant.plan(intent, frame.width, frame.height, px)
+                    if intent.project_id:
+                        if not self.supports_project or self.state.get("held") or self.frames_held:
+                            raise instant.InstantError("请松开按键，确认原项目窗口可操作后再试。")
+                        b.executor.project_id = intent.project_id
+                    await self.publish_tasks()
+                    await b.raw(lines, planned_frame=frame)
+                    failed = [m for m in b.timings if m.extra.get("error") or m.extra.get("verdict") == "deny"]
+                    ran = not failed and len(b.timings) >= len(lines)
+                    # A scroll the client accepted can still move nothing (the
+                    # point is over a part that does not scroll, or the app
+                    # ignores the event): it is done only when the screen shows it.
+                    moved = True
+                    if ran and intent.kind in ("scroll", "repeat") and not b.cfg.dry_run:
+                        moved = await b.screen_moved()
             # No later planner needs a literal from an already-resolved shortcut.
             # Also redact very short strings and values containing quote characters.
             detail = "; ".join(b.confirmed)

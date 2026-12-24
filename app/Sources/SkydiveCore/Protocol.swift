@@ -248,6 +248,8 @@ public struct LiveActivity: Codable, Equatable, Sendable {
 }
 
 public struct AimQuery: Codable, Equatable, Sendable {
+    /// With click.find: "start", or the last delivered, single-use aim id.
+    public var find: String? = nil
     public let frame_seq: UInt32
     public let x: Int
     public let y: Int

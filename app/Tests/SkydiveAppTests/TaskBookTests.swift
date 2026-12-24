@@ -132,3 +132,33 @@ private func step(_ id: String, _ line: String) -> Step {
     let back = try JSONDecoder().decode([TaskRecord].self, from: try #require(HistoryStore.encoded([record], session: "s")))
     #expect(back[0].title == title && !back[0].titleIsRedacted)
 }
+
+@Test func progressCountsPostedClicksOnly() {
+    var t = TaskRecord(id: "1", title: "test", state: "active", started: Date(), mode: "drive")
+    func add(_ line: String, _ via: String) {
+        var s = step(String(t.steps.count), line)
+        s.via = via
+        t.steps.append(s)
+    }
+    add("inspect 20 30 40 50", "noop")
+    #expect(t.controlProgress == "正在查看画面")
+    add("press cmd+space", "project-keys")
+    #expect(t.controlProgress == "已发送快捷键")
+    add("move 41 70", "hid-events")
+    #expect(t.controlProgress == "光标已移动")
+    add("click 41 70", "pid-events")
+    #expect(t.controlProgress == "已发送后台点击")
+    add("click 41 70", "dry-run")
+    #expect(t.controlProgress == "正在预演")
+    add("click 41 70", "hid-events")
+    add("double 11 21", "hid-events")
+    add("note \"observe\"", "noop")
+    #expect(t.controlProgress == "已点击 3 次 · 正在查看新画面")
+    add("click 10 20", "hid-events")
+    t.steps[8].status = .waiting
+    #expect(t.controlProgress == "等待确认")
+    t.steps[8].status = .failed
+    t.steps[8].text = Step.failure(for: t.steps[8].line, error: "pointer_interrupted")
+    #expect(t.controlProgress == "点击失败 · 光标未停在目标处")
+    #expect(t.steps[8].deliveredClicks == 0)
+}

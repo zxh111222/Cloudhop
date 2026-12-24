@@ -158,6 +158,9 @@ public final class ClientSession {
     var frames: [UInt32: Mapping] = [:]
     var latest: Mapping?
     var aimLocks: [String: AimLock] = [:]
+    var lastButton: ButtonReceipt?
+    var pendingButton: ButtonReceipt?
+    var findButton: (AimQuery, Mapping, ProcessIdentity?, ButtonWindow?) -> AimReply = NamedButtons.resolve
     var spokenPoint: SpokenPoint?
     var aimProbe: (AimQuery, Mapping, ProcessIdentity?) -> AimReply = AimProbe.resolve
     /// Runs dry-run commands. Internal so tests can read what it recorded.
@@ -338,6 +341,7 @@ public final class ClientSession {
         if config.ownerToken != nil { c.append("conversation.assist") }
         if config.ownerToken != nil && config.captureEnabled {
             c += ["click.aim", "pointer.exact", "planner.progress", "project.keys"]
+            if config.mode == .drive && config.driveConsent { c.append("click.find") }
         }
         if overlay != nil {
             c.append("draw")
@@ -897,7 +901,9 @@ public final class ClientSession {
         if framesHeld != nil { heldFrames(nil, since: 0) }
         connection.send(media: MediaFrame(kind: .jpeg, ts: f.ts, seq: f.seq, payload: f.jpeg))
         send(EventType.mediaFrameMeta, f.meta)
-        history.record(seq: f.seq, ts: f.ts, changedRect: f.changedRect)
+        let consecutive = history.latest.map { $0.seq &+ 1 == f.seq && latest == f.mapping } ?? true
+        history.record(seq: f.seq, ts: f.ts, changedRect: consecutive ? f.changedRect : nil,
+                       local: consecutive ? f.localChanges : nil)
         frames[f.seq] = f.mapping
         if frames.count > 64, let oldest = frames.keys.min() { frames[oldest] = nil }
         latest = f.mapping
@@ -1544,11 +1550,15 @@ public final class ClientSession {
             return
         }
         // The action runs now; the Drop flies to the target alongside it.
-        if let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
+        if !readsItsFrame, let pt = command.point, let m = mapping, let o = overlay, config.flyToTargets {
             let g = m.toGlobal(Double(pt.x), Double(pt.y))
             let marker = CGPoint(x: g.x, y: g.y)
-            if command.verb == "click" || command.verb == "double" { o.model.markLanding(marker) }
-            o.model.fly(to: marker)
+            if backend.mode == .drive, backend.checksDrivePointer, ["move", "click", "double"].contains(command.verb) {
+                o.model.preview(to: marker)
+            } else {
+                if command.verb == "click" || command.verb == "double" { o.model.markLanding(marker) }
+                o.model.fly(to: marker)
+            }
         }
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
@@ -1559,7 +1569,7 @@ public final class ClientSession {
             guard self.generation == ticket else { return }
             let out = fresh
                 ? backend.execute(command, mapping: mapping, confirmed: cmd.confirmed == true,
-                                  project: editorWindow, current: { self.generation == ticket })
+                                  project: editorWindow, recheck: landing.verify, current: { self.generation == ticket })
                 : ExecOutcome(ok: false, error: "stale_target", via: "none")
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
@@ -1581,14 +1591,19 @@ public final class ClientSession {
         let mapping = latest
         if let o = overlay, let c = entry.snapshot.center, config.flyToTargets, !command.isShow {
             let marker = CGPoint(x: c.x, y: c.y)
-            if case .pressElement = command { o.model.markLanding(marker) }
-            o.model.fly(to: marker)
+            if case .pressElement = command, backend.mode == .drive, backend.checksDrivePointer {
+                o.model.preview(to: marker)
+            } else {
+                if case .pressElement = command { o.model.markLanding(marker) }
+                o.model.fly(to: marker)
+            }
         }
         work.async { [weak self] in
             // Stopped while this waited on the queue: post nothing.
             guard let self, self.generation == ticket else { return }
             let out = backend.executeElement(command, node: entry.ref, expected: entry.snapshot, mapping: mapping,
-                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true)
+                                             axOnly: cmd.ax_only == true, confirmed: cmd.confirmed == true,
+                                             current: { self.generation == ticket })
             DispatchQueue.main.async {
                 guard self.generation == ticket else { return }
                 if out.ok, case .draw(let d) = command, let area = out.area {
@@ -1615,6 +1630,15 @@ public final class ClientSession {
         inFlight = nil
         busy = !queue.isEmpty
         lastRanCmd = cmd.cmd_id
+        // A proposed target or even an approved one cannot advance a list.
+        if out.ok, out.via == "hid-events", out.pointerOrigin != nil,
+           let pending = pendingButton, cmd.aim_id == pending.key {
+            lastButton = ButtonReceipt(key: pending.key, window: pending.window, mapping: pending.mapping,
+                                       seq: pending.seq, time: clock.now())
+        } else {
+            lastButton = nil
+        }
+        pendingButton = nil
         send(EventType.commandResults, CommandResults(results: [commandResult(cmd, out)]))
         // The local note may name another app: log and show it, never send it.
         // While the model may see Cloudhop the pill can land in a frame, so
@@ -1623,7 +1647,29 @@ public final class ClientSession {
             events.log("cmd \(cmd.cmd_id): \(note)")
             if let o = overlay { o.model.showError(o.visibleToCapture ? "Blocked by another app" : note) }
         }
-        if !out.ok { overlay?.model.markLanding(nil) }
+        if !out.ok {
+            overlay?.model.markLanding(nil)
+            overlay?.model.cancelPreview()
+        } else if config.flyToTargets {
+            if out.pointerOrigin != nil {
+                overlay?.model.delivered(out)
+            } else if out.via == "ax-press" {
+                overlay?.model.cancelPreview()
+            }
+        }
+        if out.ok, out.pointerOrigin != nil, out.planned.contains(where: { $0.kind == .mouseDown }),
+           let posted = out.postedAt, config.mode == .drive, config.ownerToken != nil,
+           let capture = capturer, capture.options.maxFPS >= 4 {
+            let ticket = generation
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(64)) { [weak self, weak capture] in
+                guard let self, let capture, self.capturer === capture, self.generation == ticket,
+                      self.lastRanCmd == cmd.cmd_id, self.framesHeld == nil, !self.stopped, self.mayTalk else { return }
+                capture.queue.async { [weak self] in
+                    guard self?.generation == ticket else { return }
+                    capture.responseTick(after: posted)
+                }
+            }
+        }
         events.commandDone(cmd, out)
         if !queue.isEmpty {
             DispatchQueue.main.async { [weak self] in self?.pump() }
@@ -1666,9 +1712,12 @@ public final class ClientSession {
         let interruptPlan = scope == .userInput && config.interruptsOnInput && planning && !takeoverPending
         planning = false
         overlay?.model.cancelPreview()  // nothing previewed runs after a stop
+        overlay?.model.clearDeliveries()
         let ids = ([inFlight] + queue.map { Optional($0) }).compactMap { $0?.cmd_id }
         queue.removeAll()
         aimLocks.removeAll()
+        lastButton = nil
+        pendingButton = nil
         if scope != nil || !keepNewProject || project?.unused != true {
             project = nil
             spokenProjectID = nil

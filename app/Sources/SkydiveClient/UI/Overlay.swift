@@ -92,6 +92,11 @@ struct OverlayRootView: View {
                     .position(local(r.point))
                     .allowsHitTesting(false)
             }
+            if model.visible, !model.deliveries.isEmpty {
+                PointerTrail(deliveries: model.deliveries, origin: origin, time: pose.time)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if model.visible, let anchor = model.landingPoint {
                 ZStack {
                     Circle().stroke(Color.white.opacity(0.96), lineWidth: 3.5)
@@ -137,6 +142,53 @@ struct OverlayRootView: View {
             model.pillRect = r.isNull ? nil : r.offsetBy(dx: origin.x, dy: origin.y)
         }
         .accessibilityHidden(model.confirm == nil)
+    }
+}
+
+/// A brief line joins the observed endpoints of a system cursor jump.
+/// The thicker, expanding ring is reserved for a posted click. No image
+/// of the desktop or extra pointer events are needed.
+struct PointerTrail: View {
+    let deliveries: [BuddyModel.Delivery]
+    let origin: CGPoint
+    let time: Double
+
+    var body: some View {
+        let still = Theme.Motion.reduce
+        Canvas { context, _ in
+            for item in deliveries {
+                let p = CGPoint(x: item.point.x - origin.x, y: item.point.y - origin.y)
+                let from = CGPoint(x: item.origin.x - origin.x, y: item.origin.y - origin.y)
+                let age = max(0, time - item.time)
+                let left = BuddyModel.Delivery.lifetime - age
+                guard left > 0 else { continue }
+                let blue = Color(red: 0.025, green: 0.48, blue: 0.96)
+                let fade = still ? 1 : min(1, left / 0.4)
+                let click = item.clicks > 0
+                let radius: CGFloat = click ? 22 : 10
+                let distance = hypot(from.x - p.x, from.y - p.y)
+                if !still, age < 0.48, distance > radius + 12 {
+                    let k = radius / distance
+                    let edge = CGPoint(x: p.x + (from.x - p.x) * k, y: p.y + (from.y - p.y) * k)
+                    var path = Path()
+                    path.move(to: from)
+                    path.addLine(to: edge)
+                    for (ink, width) in [(Color.white, 3.2), (blue, 1.6)] {
+                        let tint = ink.opacity(0.8 * (1 - age / 0.48))
+                        let ramp = Gradient(colors: [ink.opacity(0), tint])
+                        context.stroke(path, with: .linearGradient(ramp, startPoint: from, endPoint: edge), lineWidth: width)
+                    }
+                }
+                let circle = Path(ellipseIn: CGRect(x: p.x - radius, y: p.y - radius, width: 2 * radius, height: 2 * radius))
+                context.stroke(circle, with: .color(.white.opacity(0.96 * fade)), lineWidth: click ? 4.2 : 3)
+                context.stroke(circle, with: .color(blue.opacity(fade)), lineWidth: click ? 2 : 1.3)
+                if click {
+                    let r = still ? 26 : radius + 2 + 11 * min(1, age / 0.4)
+                    let halo = Path(ellipseIn: CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r))
+                    context.stroke(halo, with: .color(blue.opacity(still ? 0.6 : max(0, 0.9 - age * 1.55))), lineWidth: 1.6)
+                }
+            }
+        }
     }
 }
 
@@ -223,7 +275,7 @@ struct PillContent: View {
                             onApprove: { model.answerConfirm(true, source: $0) }, onCancel: { model.answerConfirm(false) })
                     .onHover { model.hoverConfirm($0) }
             } else if model.state != .idle && !model.labelText.isEmpty {
-                LabelPill(state: model.state, text: model.labelText, time: time, onStop: { model.onStop?() })
+                LabelPill(state: model.state, text: model.pillText, time: time, onStop: { model.onStop?() })
             }
         }
         .animation(Theme.Motion.snappy, value: model.state)

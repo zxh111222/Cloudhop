@@ -31,8 +31,13 @@ static inline bool changed(uint8_t a, uint8_t b, uint8_t t) {
 
 // On Apple silicon reject whole blocks with one unsigned absolute difference.
 // Exact outermost cells are determined only on the edges of a changed row.
-bool sky_change(const uint8_t *before, const uint8_t *after, uint8_t t, SkyBounds *out) {
+_Static_assert(SKY_COLUMNS == 32 * 8 && SKY_ROWS % 4 == 0, "tile layout");
+bool sky_change_tiles(const uint8_t *before, const uint8_t *after, uint8_t t,
+                      SkyBounds *out, uint32_t *rows) {
     if (!before || !after || !out) return false;
+    if (rows) {
+        for (int i = 0; i < SKY_TILE_ROWS; ++i) rows[i] = 0;
+    }
     SkyBounds b = {SKY_COLUMNS, SKY_ROWS, 0, 0};
     for (int y = 0; y < SKY_ROWS; ++y, before += SKY_COLUMNS, after += SKY_COLUMNS) {
         int left = 0, right = SKY_COLUMNS;
@@ -46,6 +51,24 @@ bool sky_change(const uint8_t *before, const uint8_t *after, uint8_t t, SkyBound
         while (left < right && !changed(before[left], after[left], t)) ++left;
         if (left == right) continue;
         while (right > left + 1 && !changed(before[right - 1], after[right - 1], t)) --right;
+        if (rows && rows[y / 4] != UINT32_MAX) {
+            // The edge cells already differ. Never fill in the gap between
+            // two independent changes (e.g. a clock next to a playing video).
+            int first = left / 8, last = (right - 1) / 8;
+            uint32_t bits = rows[y / 4] | (1u << first) | (1u << last);
+            for (int j = first + 1; j < last; ++j) {
+                if (bits & (1u << j)) continue;
+                int x = 8 * j;
+#if defined(__ARM_NEON) && defined(__aarch64__)
+                if (vmaxv_u8(vabd_u8(vld1_u8(before + x), vld1_u8(after + x))) > t) bits |= 1u << j;
+#else
+                for (int i = x; i < x + 8; ++i) {
+                    if (changed(before[i], after[i], t)) { bits |= 1u << j; break; }
+                }
+#endif
+            }
+            rows[y / 4] = bits;
+        }
         if (left < b.left) b.left = (uint16_t)left;
         if (right > b.right) b.right = (uint16_t)right;
         if (y < b.top) b.top = (uint16_t)y;
@@ -54,4 +77,8 @@ bool sky_change(const uint8_t *before, const uint8_t *after, uint8_t t, SkyBound
     if (!b.bottom) return false;
     *out = b;
     return true;
+}
+
+bool sky_change(const uint8_t *before, const uint8_t *after, uint8_t t, SkyBounds *out) {
+    return sky_change_tiles(before, after, t, out, NULL);
 }
