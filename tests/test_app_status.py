@@ -43,7 +43,14 @@ def write(home, data):
 
 
 @pytest.mark.parametrize(
-    "not_app", [None, False, "relative.app", "/Library/Developer/CommandLineTools/usr/libexec/swift/pm"]
+    "not_app",
+    [
+        None,
+        False,
+        "relative.app",
+        r"C:\Desktop\Cloudhop.app",
+        "/Library/Developer/CommandLineTools/usr/libexec/swift/pm",
+    ],
 )
 def test_doctor_never_reports_grants_from_a_test_runner(tmp_path, not_app):
     assert app_status.read_status(write(tmp_path, status(app_path=not_app))) is None

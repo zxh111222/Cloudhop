@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 STATUS_FILE = Path("Library/Application Support/Skydive/readiness.json")
 APP_PLACES = (Path("/Applications/Cloudhop.app"), Path("Applications/Cloudhop.app"))
@@ -50,7 +50,11 @@ def read_status(path: Path) -> dict | None:
     # Early test builds could export the SwiftPM runner's grants. An
     # installed Mac app always reports an absolute path to its bundle.
     bundle = data.get("app_path")
-    if not isinstance(bundle, str) or not Path(bundle).is_absolute() or Path(bundle).suffix.lower() != ".app":
+    if not isinstance(bundle, str):
+        return None
+    # The producer is always a Mac, even when inspecting a report on Windows.
+    reported = PurePosixPath(bundle)
+    if not reported.is_absolute() or reported.suffix.lower() != ".app":
         return None
     return data
 

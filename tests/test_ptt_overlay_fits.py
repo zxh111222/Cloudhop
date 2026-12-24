@@ -25,7 +25,7 @@ LIMIT = 40  # app/Sources/SkydiveCore/CompanionNotice.swift: limit
 
 
 def test_overlay_limit_matches_the_app():
-    swift = open("app/Sources/SkydiveCore/CompanionNotice.swift").read()
+    swift = open("app/Sources/SkydiveCore/CompanionNotice.swift", encoding="utf-8").read()
     assert f"public static let limit = {LIMIT}" in swift
     assert OVERLAY_CHARS == LIMIT
 

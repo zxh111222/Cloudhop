@@ -19,7 +19,7 @@
 ## 更新与排障
 
 - 想从可信源码重新打包个人独立运行版时，执行 `make app-personal`。只生成 `app/build/Cloudhop.app`，不覆盖已安装版本，不修改系统授权。首次构建会使用 `app/scripts/local-identity.sh` 在独立钥匙串中创建签名身份。本机账户可以读取专用钥匙串的解锁文件，请保护好账户，避免把本地凭据复制到其他设备。它仅用于本机，未通过 Apple 公证。用普通临时签名 DMG 覆盖个人固定签名版，会再次改变应用身份。
-- 用专用签名交付的个人版可从同签名的本机备份恢复。普通的 `make dmg` 默认使用临时签名，并会重写 `dist/Cloudhop.dmg`。备份个人版时请单独保存，在工作目录内优先使用 `dist/personal-0.4.1-build9/Cloudhop.dmg`（如有）。
+- 用专用签名交付的个人版可从同签名的本机备份恢复。普通的 `make dmg` 默认使用临时签名，并会重写 `dist/Cloudhop.dmg`。备份个人版时请单独保存，在工作目录内优先使用 `dist/personal-0.4.1-build10/Cloudhop.dmg`（如有）。
 - 个人开发版请保留同一个本地签名身份。签名身份、安装路径或分发方式发生变化时，系统可能要求再授权。使用 `make app` 前请阅读[构建说明](../README.md)。签名身份保存在这台 Mac 上，源码和备份中不应包含签名私钥。
 - 已退出应用时，可在项目根目录执行 `open "$PWD/Cloudhop.app" --args --permissions`。已完成引导的版本会先显示权限窗口，等待用户操作。应用已运行时请使用菜单，打开现有进程不会重新传递启动参数。
 - 仅在确认应用身份、用户同意清除该应用的旧决定后，才考虑让系统重新询问。Apple 提供的 [tccutil 重置说明](https://developer.apple.com/documentation/xcode/resetting-access-to-protected-resources-in-macos)适用于开发排障。不要全局重置隐私设置、修改系统权限数据库或关闭系统安全保护。

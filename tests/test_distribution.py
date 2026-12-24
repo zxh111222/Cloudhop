@@ -26,13 +26,15 @@ def test_mac_app_is_a_separate_install():
         k in info
         for k in ("NSScreenCaptureUsageDescription", "NSAccessibilityUsageDescription", "NSMicrophoneUsageDescription")
     )
-    assert "Freefall contributors" in (ROOT / "LICENSE").read_text()
+    assert "Freefall contributors" in (ROOT / "LICENSE").read_text(encoding="utf-8")
     revision = runpy.run_path(str(ROOT / "scripts/check_freefall.py"))["BASE"]
     assert re.fullmatch(r"[0-9a-f]{40}", revision)
     for file in ("NOTICE", "README.md", "docs/PARITY.md"):
-        assert f"https://github.com/walidboulanouar/freefall/tree/{revision}" in (ROOT / file).read_text(), file
-    assert (ROOT / "NOTICE").read_text().splitlines()[0] == f"Cloudhop {__version__}"
-    assert "../LICENSE ../NOTICE" in (ROOT / "app/scripts/bundle.sh").read_text()
+        assert f"https://github.com/walidboulanouar/freefall/tree/{revision}" in (ROOT / file).read_text(
+            encoding="utf-8"
+        ), file
+    assert (ROOT / "NOTICE").read_text(encoding="utf-8").splitlines()[0] == f"Cloudhop {__version__}"
+    assert "../LICENSE ../NOTICE" in (ROOT / "app/scripts/bundle.sh").read_text(encoding="utf-8")
 
 
 def test_personal_build_has_no_upstream_phone_home(monkeypatch):
@@ -51,5 +53,5 @@ def test_homebrew_release_urls_require_actual_owner(tmp_path):
         assert subprocess.run(argv, env={**os.environ, "GITHUB_REPOSITORY": bad}, capture_output=True).returncode != 0
         assert not out.exists()
     subprocess.run(argv, env={**os.environ, "GITHUB_REPOSITORY": "example/skydive"}, check=True)
-    filled = out.read_text()
+    filled = out.read_text(encoding="utf-8")
     assert "{{REPO}}" not in filled and "github.com/example/skydive/releases/download/" in filled

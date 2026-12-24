@@ -13,7 +13,7 @@ pytestmark = pytest.mark.skipif(not SHELL, reason="needs a POSIX shell")
 
 def fixture_tool(path: Path, body: str):
     path.parent.mkdir(exist_ok=True, parents=True)
-    path.write_text("#!/bin/sh\nset -eu\n" + body.strip() + "\n")
+    path.write_text("#!/bin/sh\nset -eu\n" + body.strip() + "\n", encoding="utf-8", newline="\n")
     path.chmod(0o755)
 
 
@@ -22,15 +22,15 @@ def run_build(root: Path, failure: str, sign_id: str = ""):
     # via PATH. All reads and writes stay under this disposable fixture.
     commands = root / "commands"
     commands.mkdir()
-    for name in "dirname sed grep tr cp mkdir mv rm mktemp".split():
-        source = shutil.which(name)
-        if not source:
-            pytest.skip(f"missing {name}")
-        (commands / name).symlink_to(source)
+    # POSIX command -p resolves only these utilities on the shell's standard
+    # path. In particular, Git Bash exposes .exe tools through /usr/bin
+    # rather than the native paths and symlinks returned by Python.
+    for name in "dirname basename sed grep tr cp mkdir mv rm mktemp".split():
+        fixture_tool(commands / name, f'command -p {name} "$@"')
     app = root / "app"
     (app / "scripts").mkdir(parents=True)
     runner = app / "scripts/bundle.sh"
-    shutil.copyfile(ROOT / "app/scripts/bundle.sh", runner)
+    runner.write_text((ROOT / "app/scripts/bundle.sh").read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
     for path in [
         "LICENSE",
         "NOTICE",
@@ -85,9 +85,12 @@ def run_build(root: Path, failure: str, sign_id: str = ""):
     """,
     )
     return subprocess.run(
-        [SHELL, str(runner), "--personal"],
+        # Use the shell's own absolute path form. Replacing PATH after
+        # startup also avoids Git Bash putting the real uname first.
+        [SHELL, "-c", 'export HOME="$PWD" PATH="$PWD/commands"; exec /bin/sh app/scripts/bundle.sh --personal'],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         env={"HOME": str(root), "PATH": str(commands), "FAILURE": failure, "SKYDIVE_SIGN_ID": sign_id},
         cwd=root,
     )
@@ -98,9 +101,11 @@ def test_personal_stages_before_signing_and_restores_keychain_list(tmp_path, fai
     done = run_build(tmp_path, failure)
     assert done.returncode == code, done.stdout + done.stderr
     assert not list((tmp_path / "build").glob("personal.*"))
-    assert (tmp_path / "search.log").read_text().splitlines()[-1] == "list-keychains -d user -s /fake/Original Keychain"
-    assert "FixtureApp" not in (tmp_path / "swift.log").read_text()
-    steps = (tmp_path / "seal.log").read_text().splitlines()
+    assert (tmp_path / "search.log").read_text(encoding="utf-8").splitlines()[
+        -1
+    ] == "list-keychains -d user -s /fake/Original Keychain"
+    assert "FixtureApp" not in (tmp_path / "swift.log").read_text(encoding="utf-8")
+    steps = (tmp_path / "seal.log").read_text(encoding="utf-8").splitlines()
     assert steps[:3] == ["stage", "local", "sign"]
     assert any("--timestamp=none" in op and "--sign fake-test-id" in op for op in steps)
     if not failure:
