@@ -44,13 +44,32 @@ import Testing
         c.responseTick(after: posted)
         drain(c)
         let sent = try #require(box.frames.first)
-        #expect(try #require(sent.captured) >= posted)
+        let requested = try #require(sent.captured)
+        #expect(requested >= posted && sent.ts >= requested)
         #expect(box.asked == 1 && c.framesSeen == 1)
         // Ignore a stream callback whose buffer predates this snapshot.
         c.process(try SecureFieldMaskTests.white(), status: nil, displayTime: nil, captured: posted - 0.1)
-        c.responseTick(after: c.clock.now())
+        #expect(c.framesSeen == 1 && box.frames.count == 1)
+        // Model two close clicks. A cold JPEG encoder can take longer than
+        // the whole cooldown. Dating the second click after encoding would
+        // then correctly allow another capture and test a different case.
+        let nextClick = min(sent.ts, requested + 0.05)
+        c.responseTick(after: nextClick)
         drain(c)
         #expect(box.asked == 1 && c.framesSeen == 1)
+    }
+
+    @Test func responseCooldownSurvivesAnEmptySnapshot() throws {
+        let (c, box) = try capturer(quiet: 0.05)
+        c.snapshot = { _, done in box.asked += 1; done(nil) }
+        let posted = c.clock.now()
+        c.responseTick(after: posted)
+        drain(c)
+        #expect(box.asked == 1 && !c.snapshotPending && box.frames.isEmpty)
+        // No frame won the race. Even a failed attempt consumes its slot.
+        c.responseTick(after: min(c.clock.now(), posted + 0.05))
+        drain(c)
+        #expect(box.asked == 1 && !c.snapshotPending && c.framesSeen == 0)
     }
 
     @Test func responseSkipsAStreamThatWonAndNeverBypassesMasks() throws {
