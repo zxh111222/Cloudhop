@@ -1,13 +1,15 @@
 """Drive a changing fixture over the paired wire. Nothing reaches an OS input device."""
 
 import asyncio
+from io import BytesIO
 
 import pytest
+from PIL import Image
 
 from skydive.brain import aim
 from test_chat_only import Model
 from test_parallel_answers import desktop, picture
-from test_server import ack, send, until
+from test_server import HEADER, ack, send, until
 
 CAPS = ["ax.query", "click.aim", "planner.progress", "draw"]
 
@@ -100,5 +102,45 @@ def test_no_replay_on_a_quiet_screen_after_a_delivered_click(monkeypatch):
             assert "没有观察到画面变化" in issue["message"]
             await until(ws, "task.updated", state="stopped")
             assert len(seen) == len(s.acted) == 1
+
+    asyncio.run(run())
+
+
+def test_coordinate_only_grid_predictions_stay_on_their_own_picture(monkeypatch):
+    """Reproduce three observed 760x514 destinations, using synthetic grid
+    inputs and solid frames. No labels were returned in this model sample.
+    A future command may never reuse coordinates from the prior picture."""
+
+    async def run():
+        turns = [
+            ["click 500 460", "click 757 460"],
+            ["click 757 460", "click 240 460"],
+            ["click 240 460", 'done "unchecked"'],
+            ['done "observed"'],
+        ]
+        async with desktop(monkeypatch, Model(), turns=turns, caps=CAPS) as (ws, s, seen):
+            s.cfg.coordinate_space = "norm1000"
+            s.cfg.frames_per_turn = 1
+
+            async def show(seq, color):
+                buf = BytesIO()
+                Image.new("RGB", (760, 514), color).save(buf, "JPEG")
+                await ws.send(HEADER.pack(1, 0.5 + (seq - 17) / 4, seq) + buf.getvalue())
+                await send(ws, "media.frame.meta", seq=seq, display=7)
+                assert await s.ring.wait_for(lambda f: f.seq == seq, 2)
+
+            await show(18, "white")
+            await send(ws, "input.text.append", text="每轮看清当前目标，点击同名按钮，直到显示练习完成就停。")
+            for i, (px, color) in enumerate(zip((380, 575, 182), ("red", "green", "blue"), strict=True)):
+                (c,) = (await until(ws, "computer.commands"))["cmds"]
+                assert c["line"] == f"click {px} 236 left" and c["frame_seq"] == 18 + i
+                assert "aim_id" not in c and len(seen) == i + 1
+                await ack(ws, c)
+                await show(19 + i, color)
+            (final,) = (await until(ws, "computer.commands"))["cmds"]
+            assert final["line"] == 'done "observed"' and final["frame_seq"] == 21
+            await ack(ws, final)
+            await until(ws, "task.updated", state="done")
+            assert len(seen) == 4 and len(s.acted) == 3
 
     asyncio.run(run())
