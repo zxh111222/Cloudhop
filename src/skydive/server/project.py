@@ -9,10 +9,19 @@ from .. import instant
 # The client keeps the process, window and document identity locally. The
 # random part binds this request to that snapshot, not the last app we saw.
 _ID = re.compile(r"(blender|jianying)\.[0-9a-f]{32}")
-_PREFIX = re.compile(r"^(?:在|用)?(blender|剪映专业版|剪映)(?:里|中)?[，, ]*")
-_FRAME = re.compile(
-    r"(?:时间线|播放头)?(前进|后退|向前移动|向后移动|向右移动|向左移动)([1-9]|1[0-2]|[一二两三四五六七八九十]|十一|十二)帧"
+# Dictation can change scripts, add spaces around digits or use full-width
+# numbers. Only fold characters in the fixed shortcut vocabulary. Never
+# normalize the source transcript, quoted text, or the rest of a request.
+_SPOKEN = str.maketrans(
+    "請幫專業裡裏進後兩動幀暫時間線頭處當選頂視圖換為轉編輯物體對顯攝機開應單變側欄疊層結給級細關鍵"
+    "０１２３４５６７８９\u3000",
+    "请帮专业里里进后两动帧暂时间线头处当选顶视图换为转编辑物体对显摄机开应单变侧栏叠层结给级细关键0123456789 ",
 )
+_PREFIX = re.compile(r"^(?:[在用] *)?(blender|剪映专业版|剪映)(?: *[里中])?[，, ]*")
+_FRAME = re.compile(
+    r"(?:时间线|播放头)? *(前进|后退|向前移动|向后移动|向右移动|向左移动) *([1-9]|1[0-2]|[一二两三四五六七八九十]|十一|十二) *帧"
+)
+_SUBDIVIDE = re.compile(r"(?:给选中物体)?添加 *([12一二两]) *级细分(?:修改器)?")
 _NUMBERS = {n: i for i, n in enumerate("零一二三四五六七八九十")}
 _NUMBERS.update({"十一": 11, "十二": 12, "两": 2})
 _TIMELINE = {
@@ -65,10 +74,6 @@ _BLENDER = {
     "切换x光显示": "option+z",
     "切换线框显示": "shift+z",
     "切换叠加层": "shift+option+z",
-    "添加一级细分": "control+1",
-    "添加二级细分": "control+2",
-    "给选中物体添加二级细分": "control+2",
-    "给选中物体添加一级细分": "control+1",
     "跳到起始帧": "shift+left",
     "跳到结束帧": "shift+right",
     "上一关键帧": "up",
@@ -88,41 +93,57 @@ def profile(value: object) -> str | None:
     return None
 
 
+def _request(text: str) -> tuple[str | None, str]:
+    """Read the optional editor name and a single, uninterrupted command."""
+    if not isinstance(text, str) or len(text) > 64:
+        return None, ""
+    words = text.translate(_SPOKEN)
+    if not words.isprintable():
+        return None, ""
+
+    def polite(phrase: str) -> str:
+        return phrase.removeprefix("请").lstrip().removeprefix("帮我").lstrip()
+
+    words = polite(words.strip().casefold().rstrip("。！!.").strip())
+    if prefix := _PREFIX.match(words):
+        editor = "blender" if prefix[1] == "blender" else "jianying"
+        return editor, polite(words[prefix.end() :])
+    return None, words
+
+
+def _command(words: str, kind: str) -> tuple[str, int] | None:
+    if f := _FRAME.fullmatch(words):
+        times = int(f[2]) if f[2].isdigit() else _NUMBERS[f[2]]
+        chord = "right" if f[1] in ("前进", "向前移动", "向右移动") else "left"
+        return chord, times
+    if kind == "blender":
+        if level := _SUBDIVIDE.fullmatch(words):
+            return ("control+1" if level[1] in ("1", "一") else "control+2"), 1
+        if view := _VIEWS.fullmatch(words):
+            words = view[1]
+    chord = _TIMELINE.get(words) or (_BLENDER if kind == "blender" else _JIANYING).get(words)
+    return (chord, 1) if chord else None
+
+
 def match(text: str, project: str) -> instant.Intent | None:
     """One complete imperative only. No fall-through from one editor to another."""
     kind = profile(project)
-    if not kind or len(text) > 64 or "\n" in text or "\r" in text:
+    if not kind:
         return None
-    words = text.strip().casefold().rstrip("。！!.").strip()
-    words = words.removeprefix("请").removeprefix("帮我").strip()
-    if prefix := _PREFIX.match(words):
-        if (prefix[1] == "blender") != (kind == "blender"):
-            return None
-        words = words[prefix.end() :]
-    words = words.replace("幀", "帧").replace("視圖", "视图").replace("選中", "选中")
-    times = 1
-    if f := _FRAME.fullmatch(words.replace(" ", "")):
-        times = int(f[2]) if f[2].isdigit() else _NUMBERS[f[2]]
-        chord = "right" if f[1] in ("前进", "向前移动", "向右移动") else "left"
-    else:
-        if kind == "blender" and (view := _VIEWS.fullmatch(words)):
-            words = view[1]
-        chord = _TIMELINE.get(words) or (_BLENDER if kind == "blender" else _JIANYING).get(words)
-    if not chord:
+    named, words = _request(text)
+    if named and named != kind:
         return None
+    command = _command(words, kind)
+    if command is None:
+        return None
+    chord, times = command
     return instant.Intent("press", keys=tuple(chord.split("+")), count=times, project_id=project)
 
 
 def explicitly_targets_editor(text: str) -> bool:
     """Never pass a known editor shortcut to an unrelated focused app."""
-    if not isinstance(text, str) or len(text) > 64:
-        return False
-    words = text.strip().casefold().removeprefix("请").removeprefix("帮我").strip()
-    prefix = _PREFIX.match(words)
-    if not prefix:
-        return False
-    name = "blender" if prefix[1] == "blender" else "jianying"
-    return match(text, name + "." + "0" * 32) is not None
+    named, words = _request(text)
+    return named is not None and _command(words, named) is not None
 
 
 def guidance(project: str) -> str:

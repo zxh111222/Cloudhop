@@ -29,6 +29,19 @@ JY = "jianying." + "b" * 32
         (JY, "请帮我前进 12 帧", ["press right"] * 12),
         (JY, "下一幀", ["press right"]),
         (BL, "后退十一帧", ["press left"] * 11),
+        (BL, "請幫我在 Blender 裡切換到頂視圖。", ["press numpad7"]),
+        (BL, "Blender，聚焦選中物體。", ["press numpaddecimal"]),
+        (BL, "切換編輯模式。", ["press tab"]),
+        (BL, "給選中物體添加二級細分。", ["press control+2"]),
+        (BL, "添加 1 级细分", ["press control+1"]),
+        (BL, "添加 ２ 級細分修改器", ["press control+2"]),
+        (BL, "上一關鍵幀", ["press up"]),
+        (BL, "後退兩幀", ["press left"] * 2),
+        (JY, "剪映專業版，請幫我分割選中片段。", ["press cmd+b"]),
+        (JY, "在剪映裡下一幀。", ["press right"]),
+        (JY, "前進　３ 幀。", ["press right"] * 3),
+        (JY, "時間線　向右移動 １２ 幀", ["press right"] * 12),
+        (JY, "播放或暫停", ["press space"]),
     ],
 )
 def test_exact_editor_action(target, words, commands):
@@ -52,6 +65,19 @@ def test_exact_editor_action(target, words, commands):
         (JY, "前进零帧"),
         (BL, "后退13帧"),
         (BL, "切换编辑模式吗"),
+        (BL, "請不要切換編輯模式。"),
+        (BL, "添加 2 级细分吗？"),
+        (BL, "添加 3 级细分"),
+        (BL, "添加²级细分"),
+        (BL, "添加 2 级细分，再保存。"),
+        (BL, "前進1 2幀"),
+        (BL, "前进1 2帧"),
+        (JY, "前進１３幀"),
+        (JY, "請在 Blender 裡後退兩幀。"),
+        (JY, "剪映，請勿切一刀。"),
+        (JY, "切一刀\u2028"),
+        (JY, "剪映專業版，下一幀。然後分割。"),
+        (JY, "輸入「前進三幀」"),
         ("other." + "a" * 32, "下一帧"),
         ("blender.a", "下一帧"),
         (JY + "/title", "下一帧"),
@@ -62,11 +88,38 @@ def test_never_guess_an_editor_or_part_of_an_instruction(target, words):
     assert project.match(words, target) is None
 
 
+def test_dialect_and_digit_variants_must_still_be_one_request_for_the_bound_editor():
+    numerals = "一 二 三 四 五 六 七 八 九 十 十一 十二".split()
+    full_width = str.maketrans("0123456789", "０１２３４５６７８９")
+    motions = {
+        "前進": "right",
+        "向前移動": "right",
+        "向右移動": "right",
+        "後退": "left",
+        "向後移動": "left",
+        "向左移動": "left",
+    }
+    for editor, binding, other in [("Blender", BL, JY), ("剪映專業版", JY, BL)]:
+        for n, chinese in enumerate(numerals, 1):
+            for number in (chinese, str(n), str(n).translate(full_width)):
+                for direction, key in motions.items():
+                    for focus in ("", "播放頭", "時間線 "):
+                        phrase = f"在 {editor} 裡，請幫我{focus}{direction} {number} 幀。"
+                        hit = project.match(phrase, binding)
+                        assert hit and hit.keys == (key,) and hit.count == n and hit.project_id == binding
+                        assert project.explicitly_targets_editor(phrase)
+                        assert project.match(phrase, other) is None
+                        for unsafe in ("不要" + phrase, phrase + "？", f"輸入「{phrase}」", phrase + "然後存檔"):
+                            assert project.match(unsafe, binding) is None
+
+
 @pytest.mark.parametrize(
     "target,phrase,key,n",
     [
         (JY, "分割片段", "cmd+b", 1),
         (JY, "前进三帧", "right", 3),
+        (JY, "剪映專業版，前進 ３ 幀。", "right", 3),
+        (BL, "給選中物體添加 2 級細分。", "control+2", 1),
         (BL, "后退十二帧", "left", 12),
         (BL, "聚焦选中物体", "numpaddecimal", 1),
         (BL, "切到左视图", "control+numpad3", 1),
@@ -113,7 +166,14 @@ def test_window_change_after_ack_stops_immediately(monkeypatch):
     asyncio.run(run())
 
 
-def test_spoken_and_reviewed_commands_keep_the_snapshot(monkeypatch):
+@pytest.mark.parametrize(
+    "spoken,reviewed",
+    [
+        ("切换编辑模式", "分割片段"),
+        ("云跃，請幫我切換編輯模式。", "剪映專業版，分割選中片段。"),
+    ],
+)
+def test_spoken_and_reviewed_commands_keep_the_snapshot(monkeypatch, spoken, reviewed):
     from test_chat_only import PCM
     from test_instant import HEADER
 
@@ -125,7 +185,7 @@ def test_spoken_and_reviewed_commands_keep_the_snapshot(monkeypatch):
             "background", platform="macos", capabilities=["voice.turns", "project.keys", "instant.only"]
         ) as (ws, s):
             s.cfg.provider = "openrouter:test/local"
-            s.cfg.stt = "fake:切换编辑模式"
+            s.cfg.stt = "fake:" + spoken
             await ws.send(HEADER.pack(2, 0, 1) + PCM)
             await send(ws, "input.audio.end", project_id=BL)
             c = (await until(ws, "computer.commands"))["cmds"][0]
@@ -136,13 +196,13 @@ def test_spoken_and_reviewed_commands_keep_the_snapshot(monkeypatch):
             "background", platform="macos", capabilities=["voice.review", "project.keys", "instant.only"]
         ) as (ws, s):
             s.cfg.provider = "openrouter:test/local"
-            s.cfg.stt = "fake:分割片段"
+            s.cfg.stt = "fake:" + reviewed
             await ws.send(HEADER.pack(2, 0, 1) + PCM)
             await send(ws, "input.audio.end", project_id=JY)
             review = await until(ws, "live.transcript", review=True)
-            assert review["text"] == "分割片段" and not s.acted
+            assert review["text"] == reviewed and not s.acted
             await send(
-                ws, "input.text.append", text="分割片段", spoken=True, reviewed=True, instant_only=True, project_id=JY
+                ws, "input.text.append", text=reviewed, spoken=True, reviewed=True, instant_only=True, project_id=JY
             )
             c = (await until(ws, "computer.commands"))["cmds"][0]
             assert c["project_id"] == JY and c["line"] == "press cmd+b"
@@ -153,7 +213,8 @@ def test_spoken_and_reviewed_commands_keep_the_snapshot(monkeypatch):
     assert not net.calls
 
 
-def test_unavailable_or_different_editor_never_receives_the_shortcut(monkeypatch):
+@pytest.mark.parametrize("phrase", ["剪映分割片段", "請幫我在剪映專業版裡前進兩幀。"])
+def test_unavailable_or_different_editor_never_receives_the_shortcut(monkeypatch, phrase):
     as_brain_host(monkeypatch, "macos")
     net = NoNetwork(monkeypatch)
 
@@ -161,7 +222,7 @@ def test_unavailable_or_different_editor_never_receives_the_shortcut(monkeypatch
         async with client("background", platform="macos", capabilities=["project.keys"]) as (ws, s):
             s.cfg.provider = "openrouter:test/local"
             for extra in [{}, {"project_id": BL}]:
-                await send(ws, "input.text.append", text="剪映分割片段", **extra)
+                await send(ws, "input.text.append", text=phrase, **extra)
                 assert "未定位到指定的项目" in (await until(ws, "error", code="instant"))["message"]
             assert not s.acted and not s.current
 
